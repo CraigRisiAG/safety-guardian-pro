@@ -61,6 +61,20 @@ const SESSION_STORAGE_KEY = "auth_session";
 const USER_STORAGE_KEY = "auth_user";
 const TOKEN_STORAGE_KEY = "auth_token";
 const VALID_LANGUAGES = new Set<SystemLanguage>(DEFAULT_SUPPORTED_LANGUAGES);
+const API_BASE_URL = import.meta.env.VITE_API_URL?.trim();
+const API_MANAGED_PASSWORD_HASH = "__managed_by_api__";
+
+interface ApiAuthResponse {
+  token: string;
+  user: {
+    id: string | number;
+    email: string;
+    firstName?: string;
+    lastName?: string;
+    role?: string;
+    authRole?: "user" | "admin";
+  };
+}
 
 const normalizeLanguage = (value: unknown): SystemLanguage => {
   if (typeof value === "string" && VALID_LANGUAGES.has(value as SystemLanguage)) {
@@ -179,6 +193,47 @@ const toPublicUser = (account: AuthAccount): User => ({
 
 const isValidEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
+const resolveApiUrl = (path: string): string => {
+  if (!API_BASE_URL) {
+    throw new Error("API base URL is not configured.");
+  }
+
+  const base = API_BASE_URL.endsWith("/") ? API_BASE_URL.slice(0, -1) : API_BASE_URL;
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+
+  return `${base}${normalizedPath}`;
+};
+
+const parseApiError = async (response: Response): Promise<string> => {
+  try {
+    const body = await response.json();
+    return typeof body?.message === "string" && body.message.trim().length > 0
+      ? body.message
+      : `Request failed with status ${response.status}`;
+  } catch {
+    return `Request failed with status ${response.status}`;
+  }
+};
+
+const mapApiUserToAccount = (apiUser: ApiAuthResponse["user"]): AuthAccount => {
+  const firstName = apiUser.firstName?.trim() ?? "";
+  const lastName = apiUser.lastName?.trim() ?? "";
+  const fullName = `${firstName} ${lastName}`.trim() || apiUser.email;
+  const now = new Date().toISOString();
+
+  return {
+    id: String(apiUser.id),
+    email: apiUser.email,
+    name: fullName,
+    role: apiUser.authRole ?? (apiUser.role?.toLowerCase().includes("admin") ? "admin" : "user"),
+    preferredLanguage: "english",
+    mfaEnabled: false,
+    passwordHash: API_MANAGED_PASSWORD_HASH,
+    createdAt: now,
+    updatedAt: now,
+  };
+};
+
 const getImpersonationContext = (session: AuthSession | null, accounts: AuthAccount[]) => {
   if (!session) {
     return {
@@ -208,6 +263,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const initialize = async () => {
       try {
+        if (API_BASE_URL) {
+          const storedUserRaw = readStorage(USER_STORAGE_KEY);
+          const storedToken = readStorage(TOKEN_STORAGE_KEY);
+
+          if (storedUserRaw && storedToken) {
+            try {
+              const storedUser = JSON.parse(storedUserRaw) as User;
+              const account: AuthAccount = {
+                id: storedUser.id,
+                email: storedUser.email,
+                name: storedUser.name,
+                role: storedUser.role,
+                preferredLanguage: normalizeLanguage(storedUser.preferredLanguage),
+                mfaEnabled: !!storedUser.mfaEnabled,
+                passwordHash: API_MANAGED_PASSWORD_HASH,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              };
+
+              setAccounts([account]);
+              setSession({ currentUserId: account.id });
+              return;
+            } catch {
+              removeStorage(USER_STORAGE_KEY);
+              removeStorage(TOKEN_STORAGE_KEY);
+            }
+          }
+
+          setAccounts([]);
+          setSession(null);
+          return;
+        }
+
         const existingAccounts = parseAccounts(readStorage(ACCOUNTS_STORAGE_KEY));
 
         if (existingAccounts.length > 0) {
@@ -307,6 +395,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw new Error("Invalid email format");
       }
 
+      if (API_BASE_URL) {
+        const response = await fetch(resolveApiUrl("/api/v1/auth/login"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            email: normalizedEmail,
+            password,
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error(await parseApiError(response));
+        }
+
+        const payload = (await response.json()) as ApiAuthResponse;
+        const account = mapApiUserToAccount(payload.user);
+
+        setAccounts([account]);
+        setSession({ currentUserId: account.id });
+        writeStorage(ACCOUNTS_STORAGE_KEY, JSON.stringify([account]));
+        writeStorage(TOKEN_STORAGE_KEY, payload.token);
+
+        logAuditEvent({
+          module: "auth",
+          action: "login",
+          description: `${account.name} signed in via API`,
+          actor: {
+            id: account.id,
+            name: account.name,
+            email: account.email,
+          },
+        });
+        return;
+      }
+
       const target = accounts.find((entry) => entry.email.toLowerCase() === normalizedEmail);
       if (!target) {
         throw new Error("Invalid email or password");
@@ -361,6 +486,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (!isValidEmail(normalizedEmail)) {
         throw new Error("Invalid email format");
+      }
+
+      if (API_BASE_URL) {
+        const response = await fetch(resolveApiUrl("/api/v1/auth/register"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            email: normalizedEmail,
+            password,
+            name: normalizedName,
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error(await parseApiError(response));
+        }
+
+        const payload = (await response.json()) as ApiAuthResponse;
+        const account = mapApiUserToAccount(payload.user);
+
+        setAccounts((previous) => {
+          const next = [...previous.filter((entry) => entry.id !== account.id), account];
+          writeStorage(ACCOUNTS_STORAGE_KEY, JSON.stringify(next));
+          return next;
+        });
+
+        setSession({ currentUserId: account.id });
+        writeStorage(TOKEN_STORAGE_KEY, payload.token);
+
+        logAuditEvent({
+          module: "auth",
+          action: "register",
+          description: `${account.name} registered a new account via API`,
+          actor: {
+            id: account.id,
+            name: account.name,
+            email: account.email,
+          },
+        });
+
+        return toPublicUser(account);
       }
 
       if (password.length < 6) {
@@ -429,6 +597,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw new Error("Account not found");
     }
 
+    if (currentAccount.passwordHash === API_MANAGED_PASSWORD_HASH) {
+      throw new Error("Password changes must be completed through the backend account API");
+    }
+
     const currentHash = await hashPassword(currentPassword);
     if (currentHash !== currentAccount.passwordHash) {
       throw new Error("Current password is incorrect");
@@ -481,6 +653,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     if (!accounts.some((entry) => entry.id === userId)) {
       throw new Error("Target user not found");
+    }
+
+    const targetAccount = accounts.find((entry) => entry.id === userId);
+    if (targetAccount?.passwordHash === API_MANAGED_PASSWORD_HASH) {
+      throw new Error("Password resets for API-managed users must be completed through the backend account API");
     }
 
     const updated = await Promise.all(

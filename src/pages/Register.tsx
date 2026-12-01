@@ -80,8 +80,8 @@ const Register: React.FC = () => {
 
     if (!password) {
       errors.password = "Password is required";
-    } else if (password.length < 6) {
-      errors.password = "Password must be at least 6 characters";
+    } else if (password.length < 8) {
+      errors.password = "Password must be at least 8 characters";
     }
 
     if (password !== confirmPassword) {
@@ -172,7 +172,7 @@ const Register: React.FC = () => {
   };
 
   const passwordRequirements = [
-    { met: password.length >= 6, label: "At least 6 characters" },
+    { met: password.length >= 8, label: "At least 8 characters" },
     { met: /[A-Z]/.test(password), label: "One uppercase letter" },
     { met: /[0-9]/.test(password), label: "One number" },
     { met: password === confirmPassword && password.length > 0, label: "Passwords match" },

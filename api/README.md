@@ -18,10 +18,15 @@ Express + PostgreSQL API for cloud-ready deployment with security defaults.
 - `GET /health/live`
 - `GET /health/ready`
 - `POST /api/v1/auth/login`
+- `POST /api/v1/auth/register`
 - `GET /api/v1/incidents` (auth required)
+- `POST /api/v1/incidents` (auth required)
 - `GET /api/v1/drills` (auth required)
+- `POST /api/v1/drills` (admin role required)
 - `GET /api/v1/checkins` (auth required)
+- `POST /api/v1/checkins` (auth required)
 - `GET /api/v1/admin/settings` (auth required)
+- `PUT /api/v1/admin/settings/:settingKey` (admin role required)
 
 ## Local run
 

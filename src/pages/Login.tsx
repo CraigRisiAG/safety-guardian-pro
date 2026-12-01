@@ -13,6 +13,7 @@ const Login: React.FC = () => {
   const navigate = useNavigate();
   const { login, isLoading } = useAuth();
   const isDevMode = import.meta.env.DEV;
+  const isApiAuthEnabled = Boolean(import.meta.env.VITE_API_URL);
   const { activeDrill, isCheckInEnabled } = useDrillStatus();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -182,8 +183,17 @@ const Login: React.FC = () => {
               <p className="text-xs text-slate-300 mb-2">
                 <span className="font-semibold">Development mode only: default system accounts</span>
               </p>
-              <p className="text-xs text-slate-400">Admin: admin@safeguard.local / Admin@123</p>
-              <p className="text-xs text-slate-400">User: safety.officer@safeguard.local / User@123</p>
+              {isApiAuthEnabled ? (
+                <>
+                  <p className="text-xs text-slate-400">Admin: admin@safeguard.local / ChangeMe123!</p>
+                  <p className="text-xs text-slate-400">All seeded users default to: ChangeMe123!</p>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-slate-400">Admin: admin@safeguard.local / Admin@123</p>
+                  <p className="text-xs text-slate-400">User: safety.officer@safeguard.local / User@123</p>
+                </>
+              )}
             </div>
           ) : (
             <div className="mt-4 p-4 bg-slate-700 rounded-lg border border-slate-600">

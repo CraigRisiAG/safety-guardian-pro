@@ -1,0 +1,86 @@
+name: API + DB Smoke
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  api-db-smoke:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://safety_admin:safety_pw@127.0.0.1:5432/safety_guardian
+      JWT_SECRET: ci_secret_for_tests_only_change_me_123456
+      API_PORT: 4000
+      CORS_ORIGINS: http://127.0.0.1:5173
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: safety_guardian
+          POSTGRES_USER: safety_admin
+          POSTGRES_PASSWORD: safety_pw
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U safety_admin -d safety_guardian"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24.x'
+          cache: npm
+
+      - name: Install API dependencies
+        run: npm --prefix ./api install
+
+      - name: Apply database migrations
+        run: |
+          for i in {1..10}; do
+            if npm --prefix ./api run db:migrate; then
+              exit 0
+            fi
+            echo "Migration retry $i/10"
+            sleep 3
+          done
+          echo "Migrations failed after retries"
+          exit 1
+
+      - name: Seed database
+        run: npm --prefix ./api run db:seed
+
+      - name: Start API service
+        run: npm --prefix ./api run start &
+
+      - name: Wait for API
+        run: |
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:4000/health/live > /dev/null; then
+              echo "API is ready"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "API did not start in time"
+          exit 1
+
+      - name: Verify readiness endpoint
+        run: curl -fsS http://127.0.0.1:4000/health/ready
+
+      - name: Verify seeded login
+        run: |
+          curl -fsS \
+            -H "Content-Type: application/json" \
+            -d '{"email":"admin@safeguard.local","password":"ChangeMe123!"}' \
+            http://127.0.0.1:4000/api/v1/auth/login

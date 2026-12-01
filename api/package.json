@@ -23,7 +23,6 @@
     "helmet": "^7.2.0",
     "jsonwebtoken": "^9.0.2",
     "pg": "^8.16.3",
-    "vite_react_shadcn_ts": "file:..",
     "zod": "^3.25.76"
   }
 }

@@ -158,7 +158,7 @@ describe('Auth page UI negative states', () => {
     fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: '12345' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));
 
-    expect(screen.getByText('Password must be at least 6 characters')).toBeInTheDocument();
+    expect(screen.getByText('Password must be at least 8 characters')).toBeInTheDocument();
   });
 
   it('shows register validation for short password and mismatched passwords', () => {
