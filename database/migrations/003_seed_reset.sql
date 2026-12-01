@@ -12,6 +12,7 @@ TRUNCATE TABLE
     admin_audit_log,
     admin_settings,
     admin_profiles,
+    user_credentials,
     user_office_schedule,
     user_settings,
     users,

@@ -10,8 +10,16 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$schemaFile = Join-Path $scriptDir '001_initial_safety_guardian_schema.sql'
-$seedFile = Join-Path $scriptDir '002_seed_test_data.sql'
+$schemaFiles = @(
+    (Join-Path $scriptDir '001_initial_safety_guardian_schema.sql'),
+    (Join-Path $scriptDir '004_auth_credentials.sql')
+)
+
+$seedFiles = @(
+    (Join-Path $scriptDir '002_seed_test_data.sql'),
+    (Join-Path $scriptDir '005_seed_auth_credentials.sql')
+)
+
 $resetFile = Join-Path $scriptDir '003_seed_reset.sql'
 
 function Invoke-SqlFile {
@@ -41,21 +49,32 @@ function Invoke-SqlFile {
 try {
     switch ($Action) {
         'migrate' {
-            Invoke-SqlFile -FilePath $schemaFile
+            foreach ($file in $schemaFiles) {
+                Invoke-SqlFile -FilePath $file
+            }
         }
         'seed' {
-            Invoke-SqlFile -FilePath $seedFile
+            foreach ($file in $seedFiles) {
+                Invoke-SqlFile -FilePath $file
+            }
         }
         'reset' {
             Invoke-SqlFile -FilePath $resetFile
         }
         'reseed' {
             Invoke-SqlFile -FilePath $resetFile
-            Invoke-SqlFile -FilePath $seedFile
+            foreach ($file in $seedFiles) {
+                Invoke-SqlFile -FilePath $file
+            }
         }
         'all' {
-            Invoke-SqlFile -FilePath $schemaFile
-            Invoke-SqlFile -FilePath $seedFile
+            foreach ($file in $schemaFiles) {
+                Invoke-SqlFile -FilePath $file
+            }
+
+            foreach ($file in $seedFiles) {
+                Invoke-SqlFile -FilePath $file
+            }
         }
     }
 

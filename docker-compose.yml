@@ -1,0 +1,61 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: safety_guardian_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-safety_guardian}
+      POSTGRES_USER: ${POSTGRES_USER:-safety_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_env}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-safety_admin} -d ${POSTGRES_DB:-safety_guardian}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - safety_guardian_pgdata:/var/lib/postgresql/data
+    networks:
+      - safety_internal
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: safety_guardian_api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-safety_admin}:${POSTGRES_PASSWORD:-change_me_in_env}@db:5432/${POSTGRES_DB:-safety_guardian}
+      JWT_SECRET: ${JWT_SECRET:-replace_with_a_long_random_secret}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://localhost:5173}
+      API_RATE_LIMIT_WINDOW_MS: ${API_RATE_LIMIT_WINDOW_MS:-60000}
+      API_RATE_LIMIT_MAX: ${API_RATE_LIMIT_MAX:-120}
+      AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-10}
+      MAX_FAILED_LOGIN_ATTEMPTS: ${MAX_FAILED_LOGIN_ATTEMPTS:-5}
+      LOGIN_LOCK_MINUTES: ${LOGIN_LOCK_MINUTES:-15}
+      PG_POOL_MAX: ${PG_POOL_MAX:-20}
+    ports:
+      - "${API_PORT:-4000}:4000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - safety_internal
+
+volumes:
+  safety_guardian_pgdata:
+
+networks:
+  safety_internal:
+    driver: bridge

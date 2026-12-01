@@ -24,6 +24,56 @@ npm i
 npm run dev
 ```
 
+## Cloud-ready API + database setup
+
+The repository now includes:
+
+- a dedicated PostgreSQL container (`db`)
+- a separate API container (`api`) with JWT auth and rate limiting
+- migration and seed workflows for local and containerized environments
+
+### First-time setup
+
+```sh
+# 1) Copy environment template
+cp .env.example .env
+
+# 2) Install API dependencies
+npm run api:install
+
+# 3) Start infrastructure
+npm run infra:up
+
+# 4) Apply schema + seed data
+npm run infra:setup
+
+# 5) Start API + frontend (in separate terminals)
+npm run infra:up:all
+npm run dev
+```
+
+### Default API login for local/dev
+
+- Email: `admin@safeguard.local`
+- Password: `ChangeMe123!`
+
+Change these credentials immediately for any shared or hosted environment.
+
+### Useful infrastructure commands
+
+```sh
+npm run infra:up
+npm run infra:up:all
+npm run infra:migrate
+npm run infra:seed
+npm run infra:setup
+npm run infra:down
+```
+
+### Frontend API base URL
+
+Set `VITE_API_URL` in `.env` if the frontend is not calling the API at `http://localhost:4000`.
+
 ## Development quality checks
 
 Use Node.js 22.12.0+ to avoid Vite runtime warnings.

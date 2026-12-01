@@ -26,11 +26,20 @@
     "test:visual:update": "playwright test --update-snapshots",
     "test:visual:install": "playwright install chromium",
     "preview": "vite preview",
+    "api:install": "npm --prefix ./api install",
+    "api:dev": "npm --prefix ./api run dev",
+    "api:start": "npm --prefix ./api run start",
     "db:migrate": "powershell -ExecutionPolicy Bypass -File ./database/migrations/run-migrations.ps1 -Action migrate",
     "db:seed": "powershell -ExecutionPolicy Bypass -File ./database/migrations/run-migrations.ps1 -Action seed",
     "db:reset": "powershell -ExecutionPolicy Bypass -File ./database/migrations/run-migrations.ps1 -Action reset",
     "db:reseed": "powershell -ExecutionPolicy Bypass -File ./database/migrations/run-migrations.ps1 -Action reseed",
-    "db:setup": "powershell -ExecutionPolicy Bypass -File ./database/migrations/run-migrations.ps1 -Action all"
+    "db:setup": "powershell -ExecutionPolicy Bypass -File ./database/migrations/run-migrations.ps1 -Action all",
+    "infra:up": "docker compose up -d db",
+    "infra:up:all": "docker compose up -d --build",
+    "infra:down": "docker compose down",
+    "infra:migrate": "docker compose run --rm api npm run db:migrate",
+    "infra:seed": "docker compose run --rm api npm run db:seed",
+    "infra:setup": "docker compose run --rm api npm run db:setup"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

@@ -7,6 +7,22 @@ interface FetchOptions extends RequestInit {
 
 export const useAuthFetch = () => {
   const { user } = useAuth();
+  const apiBaseUrl = import.meta.env.VITE_API_URL?.trim();
+
+  const resolveUrl = (url: string): string => {
+    if (!apiBaseUrl) {
+      return url;
+    }
+
+    if (/^(?:[a-z][a-z\d+\-.]*:)?\/\//i.test(url)) {
+      return url;
+    }
+
+    const base = apiBaseUrl.endsWith("/") ? apiBaseUrl.slice(0, -1) : apiBaseUrl;
+    const path = url.startsWith("/") ? url : `/${url}`;
+
+    return `${base}${path}`;
+  };
 
   const authFetch = useCallback(
     async (url: string, options: FetchOptions = {}) => {
@@ -23,7 +39,7 @@ export const useAuthFetch = () => {
         }
       }
 
-      const response = await fetch(url, {
+      const response = await fetch(resolveUrl(url), {
         ...options,
         headers,
       });
@@ -40,7 +56,7 @@ export const useAuthFetch = () => {
 
       return response.json();
     },
-    [user]
+    [apiBaseUrl, user]
   );
 
   return authFetch;
