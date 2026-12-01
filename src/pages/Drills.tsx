@@ -33,7 +33,7 @@ import { useAuthFetch } from '@/hooks/useAuthFetch';
 import { canStartDrillsForUser, findCurrentUserPermission, getScopedAreaIds, isSuperAdminPermission } from '@/lib/personnelAccess';
 import { logAuditEvent } from '@/lib/auditLog';
 import { notifyDrillStarted } from '@/lib/notifications';
-import { createDrillInApi, fetchDrillsFromApi, isApiSafetyModeEnabled } from '@/services/safetyApi';
+import { createDrillInApi, fetchDrillsFromApi, isApiSafetyModeEnabled, updateDrillStatusInApi } from '@/services/safetyApi';
 import {
   DEFAULT_DRILL_OPERATION_TYPES,
   DEFAULT_DRILL_SUCCESS_CRITERIA,
@@ -415,14 +415,29 @@ export default function Drills() {
     toast.success(`${data.operationLabel} scheduled`);
   };
 
-  const handleEndDrill = (drillId: string) => {
+  const handleEndDrill = async (drillId: string) => {
     const targetDrill = drills.find((entry) => entry.id === drillId);
     endDrill();
-    setDrills(drills.map(d => 
-      d.id === drillId 
-        ? { ...d, status: 'completed', completedAt: new Date() } 
-        : d
-    ));
+
+    if (apiSafetyModeEnabled) {
+      try {
+        await updateDrillStatusInApi(authFetch, drillId, 'completed');
+        const apiDrills = await fetchDrillsFromApi(authFetch, settings.buildings);
+        setDrills(apiDrills);
+      } catch {
+        setDrills(drills.map(d => 
+          d.id === drillId 
+            ? { ...d, status: 'completed', completedAt: new Date() } 
+            : d
+        ));
+      }
+    } else {
+      setDrills(drills.map(d => 
+        d.id === drillId 
+          ? { ...d, status: 'completed', completedAt: new Date() } 
+          : d
+      ));
+    }
 
     if (targetDrill) {
       logAuditEvent({

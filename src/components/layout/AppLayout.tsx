@@ -28,6 +28,7 @@ import { resolveCheckAssignedUsers } from '@/utils/complianceAssignments';
 import { INCIDENTS_UPDATED_EVENT, loadIncidentsFromStorage } from '@/lib/incidentsStorage';
 import { loadCheckInsForDrill } from '@/lib/checkInsStorage';
 import { ActiveDrillBanner } from '@/components/dashboard/ActiveDrillBanner';
+import { isApiSafetyModeEnabled } from '@/services/safetyApi';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -148,6 +149,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const [incidents, setIncidents] = useState(() => loadIncidentsFromStorage());
   const [seenSignature, setSeenSignature] = useState('');
   const { user, isImpersonating } = useAuth();
+  const apiModeEnabled = isApiSafetyModeEnabled();
   const { settings } = useAdminSettings();
   const { activeDrill, endDrill } = useDrillStatus();
 
@@ -463,6 +465,16 @@ export function AppLayout({ children }: AppLayoutProps) {
                 </DropdownMenuContent>
               </DropdownMenu>
               <div className="flex items-center gap-2 sm:gap-3 pl-2 sm:pl-3 border-l border-border">
+                <span
+                  className={cn(
+                    'hidden md:inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium',
+                    apiModeEnabled
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-700',
+                  )}
+                >
+                  {apiModeEnabled ? 'API Sync' : 'Local Fallback'}
+                </span>
                 <div className="hidden sm:flex flex-col items-end leading-tight">
                   <span className="text-sm font-medium text-foreground">{user?.name || 'User'}</span>
                   <span className="text-xs text-muted-foreground">

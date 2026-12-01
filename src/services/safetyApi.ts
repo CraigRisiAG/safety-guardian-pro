@@ -129,6 +129,41 @@ export const createIncidentInApi = async (
   });
 };
 
+export const updateIncidentInApi = async (
+  authFetch: AuthFetch,
+  incidentId: string,
+  payload: {
+    title: string;
+    description: string;
+    severity: Incident['severity'];
+    status: Incident['status'];
+  },
+) => {
+  const normalizedIncidentId = incidentId.replace(/^incident-/, '');
+  const statusMap: Record<Incident['status'], 'open' | 'investigating' | 'resolved' | 'closed'> = {
+    open: 'open',
+    in_progress: 'investigating',
+    closed: 'closed',
+  };
+
+  await authFetch(`/api/v1/incidents/${encodeURIComponent(normalizedIncidentId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      title: payload.title,
+      description: payload.description,
+      severity: payload.severity,
+      status: statusMap[payload.status],
+    }),
+  });
+};
+
+export const deleteIncidentInApi = async (authFetch: AuthFetch, incidentId: string) => {
+  const normalizedIncidentId = incidentId.replace(/^incident-/, '');
+  await authFetch(`/api/v1/incidents/${encodeURIComponent(normalizedIncidentId)}`, {
+    method: 'DELETE',
+  });
+};
+
 export const fetchDrillsFromApi = async (authFetch: AuthFetch, buildings: CustomBuilding[]): Promise<Drill[]> => {
   const response = (await authFetch('/api/v1/drills?limit=200')) as ApiListResponse<ApiDrill>;
   const rows = Array.isArray(response.data) ? response.data : [];
@@ -167,6 +202,18 @@ export const createDrillInApi = async (
       status: payload.status,
       startTime: payload.startTime?.toISOString(),
     }),
+  });
+};
+
+export const updateDrillStatusInApi = async (
+  authFetch: AuthFetch,
+  drillId: string,
+  status: 'completed' | 'cancelled',
+) => {
+  const normalizedDrillId = drillId.replace(/^drill-/, '');
+  await authFetch(`/api/v1/drills/${encodeURIComponent(normalizedDrillId)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
   });
 };
 

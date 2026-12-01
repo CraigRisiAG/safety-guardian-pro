@@ -29,6 +29,9 @@ import { logAuditEvent } from '@/lib/auditLog';
 import { notifyComplianceChecksAssigned } from '@/lib/notifications';
 import { resolveCheckAssignedUsers } from '@/utils/complianceAssignments';
 import { refreshMissedComplianceAssignments } from '@/lib/complianceMonitoring';
+import { useAuth } from '@/contexts/AuthContext';
+import { useAuthFetch } from '@/hooks/useAuthFetch';
+import { isApiSafetyModeEnabled } from '@/services/safetyApi';
 
 const STORAGE_KEY = 'safeguard_admin_settings';
 const SETTINGS_UPDATED_EVENT = 'safeguard_admin_settings_updated';
@@ -342,6 +345,9 @@ const getDefaultSettings = (): AdminSettings => ({
 });
 
 export function useAdminSettings() {
+  const { user } = useAuth();
+  const authFetch = useAuthFetch();
+  const apiModeEnabled = isApiSafetyModeEnabled();
   const [settings, setSettings] = useState<AdminSettings>(() => {
     const parsed = parseStoredSettings(localStorage.getItem(STORAGE_KEY));
     return parsed ?? getDefaultSettings();
@@ -350,9 +356,148 @@ export function useAdminSettings() {
 
   const [isLoading, setIsLoading] = useState(false);
 
+  const persistAdminSetting = useCallback(
+    (settingKey: string, value: unknown) => {
+      if (!apiModeEnabled) {
+        return;
+      }
+
+      void authFetch(`/api/v1/admin/settings/${encodeURIComponent(settingKey)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ value }),
+      }).catch(() => {
+        // Keep local state as fallback when persistence fails.
+      });
+    },
+    [apiModeEnabled, authFetch],
+  );
+
+  const persistUserPermissions = useCallback(
+    (permissions: UserPermission[]) => {
+      if (!apiModeEnabled) {
+        return;
+      }
+
+      void authFetch('/api/v1/admin/user-permissions', {
+        method: 'PUT',
+        body: JSON.stringify({ permissions }),
+      }).catch(() => {
+        // Keep local state as fallback when persistence fails.
+      });
+    },
+    [apiModeEnabled, authFetch],
+  );
+
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  useEffect(() => {
+    if (!apiModeEnabled || !user) {
+      return;
+    }
+
+    let active = true;
+
+    const hydrateFromApi = async () => {
+      setIsLoading(true);
+
+      try {
+        const [settingsResponse, permissionsResponse] = await Promise.all([
+          authFetch('/api/v1/admin/settings'),
+          authFetch('/api/v1/admin/user-permissions'),
+        ]);
+
+        if (!active) {
+          return;
+        }
+
+        const settingsRows = Array.isArray((settingsResponse as { data?: unknown[] }).data)
+          ? ((settingsResponse as { data?: Array<{ setting_key?: string; setting_value_json?: unknown }> }).data ?? [])
+          : [];
+
+        const byKey = new Map<string, unknown>();
+        settingsRows.forEach((row) => {
+          if (typeof row?.setting_key === 'string') {
+            byKey.set(row.setting_key, row.setting_value_json);
+          }
+        });
+
+        const remotePermissions = Array.isArray((permissionsResponse as { data?: unknown[] }).data)
+          ? (((permissionsResponse as { data?: unknown[] }).data ?? []) as UserPermission[]).map((entry) => ({
+              ...entry,
+              workDays: normalizeWorkDays(entry.workDays),
+              createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date(),
+              updatedAt: entry.updatedAt ? new Date(entry.updatedAt) : new Date(),
+            }))
+          : [];
+
+        setSettings((prev) => {
+          const supportedLanguages = normalizeSupportedLanguages(byKey.get('supported_languages') ?? prev.supportedLanguages);
+          const defaultLanguage = normalizeDefaultLanguage(byKey.get('default_language') ?? prev.defaultLanguage, supportedLanguages);
+          const branding = normalizeBranding(byKey.get('branding') ?? prev.branding);
+          const healthOfficialsRequiredDays = normalizeRequiredCoverageDays(
+            byKey.get('health_officials_required_days') ?? prev.healthOfficialsRequiredDays,
+          );
+
+          const complianceScoringValue = byKey.get('compliance_scoring');
+          const complianceScoringPatch =
+            complianceScoringValue && typeof complianceScoringValue === 'object'
+              ? (complianceScoringValue as Partial<ComplianceScoringSettings>)
+              : {};
+
+          const complianceScoring: ComplianceScoringSettings = {
+            ...DEFAULT_COMPLIANCE_SCORING_SETTINGS,
+            ...(prev.complianceScoring ?? {}),
+            ...complianceScoringPatch,
+            weights: {
+              ...DEFAULT_COMPLIANCE_SCORING_SETTINGS.weights,
+              ...(prev.complianceScoring?.weights ?? {}),
+              ...((complianceScoringPatch.weights ?? {}) as Partial<ComplianceScoringSettings['weights']>),
+            },
+          };
+
+          const drillOperationTypes = Array.isArray(byKey.get('drill_operation_types'))
+            ? (byKey.get('drill_operation_types') as DrillOperationType[])
+            : prev.drillOperationTypes;
+
+          const drillSuccessCriteriaValue = byKey.get('drill_success_criteria');
+          const drillSuccessCriteriaPatch =
+            drillSuccessCriteriaValue && typeof drillSuccessCriteriaValue === 'object'
+              ? (drillSuccessCriteriaValue as Partial<DrillSuccessCriteria>)
+              : {};
+
+          return {
+            ...prev,
+            supportedLanguages,
+            defaultLanguage,
+            branding,
+            healthOfficialsRequiredDays,
+            complianceScoring,
+            drillOperationTypes,
+            drillSuccessCriteria: {
+              ...DEFAULT_DRILL_SUCCESS_CRITERIA,
+              ...(prev.drillSuccessCriteria ?? {}),
+              ...drillSuccessCriteriaPatch,
+            },
+            userPermissions: remotePermissions,
+          };
+        });
+      } catch {
+        // Continue with local fallback state.
+      } finally {
+        if (active) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void hydrateFromApi();
+
+    return () => {
+      active = false;
+    };
+  }, [apiModeEnabled, authFetch, user]);
 
   const logSettingsAction = useCallback(
     (event: {
@@ -544,6 +689,7 @@ export function useAdminSettings() {
 
     setSettings(nextSettings);
     refreshMissedComplianceAssignments(nextSettings);
+    persistUserPermissions(nextSettings.userPermissions);
 
     logSettingsAction({
       action: 'add_user_permission',
@@ -556,7 +702,7 @@ export function useAdminSettings() {
     });
 
     return newPermission;
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistUserPermissions]);
 
   const bulkAddUserPermissions = useCallback((permissions: Omit<UserPermission, 'id' | 'createdAt' | 'updatedAt'>[]) => {
     const newPermissions: UserPermission[] = permissions.map((permission, index) => ({
@@ -572,6 +718,7 @@ export function useAdminSettings() {
 
     setSettings(nextSettings);
     refreshMissedComplianceAssignments(nextSettings);
+    persistUserPermissions(nextSettings.userPermissions);
 
     logSettingsAction({
       action: 'bulk_add_user_permissions',
@@ -580,7 +727,7 @@ export function useAdminSettings() {
     });
 
     return newPermissions;
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistUserPermissions]);
 
   const updateUserPermission = useCallback((id: string, updates: Partial<UserPermission>) => {
     const existing = settingsRef.current.userPermissions.find((entry) => entry.id === id);
@@ -594,6 +741,7 @@ export function useAdminSettings() {
 
     setSettings(nextSettings);
     refreshMissedComplianceAssignments(nextSettings);
+    persistUserPermissions(nextSettings.userPermissions);
 
     if (existing) {
       logSettingsAction({
@@ -606,13 +754,13 @@ export function useAdminSettings() {
         },
       });
     }
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistUserPermissions]);
 
   const upsertUserPermissionByIdentity = useCallback((permission: Omit<UserPermission, 'id' | 'createdAt' | 'updatedAt'>) => {
     const normalizedEmail = permission.email.trim().toLowerCase();
     const now = new Date();
-    const stored = parseStoredSettings(localStorage.getItem(STORAGE_KEY));
-    const baseSettings = stored ?? settings;
+    const stored = apiModeEnabled ? null : parseStoredSettings(localStorage.getItem(STORAGE_KEY));
+    const baseSettings = stored ?? settingsRef.current;
 
     const existing = baseSettings.userPermissions.find(
       (entry) =>
@@ -644,10 +792,13 @@ export function useAdminSettings() {
         : [...baseSettings.userPermissions, nextPermission],
     };
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSettings));
-    window.dispatchEvent(new CustomEvent(SETTINGS_UPDATED_EVENT));
+    if (!apiModeEnabled) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextSettings));
+      window.dispatchEvent(new CustomEvent(SETTINGS_UPDATED_EVENT));
+    }
     setSettings(nextSettings);
     refreshMissedComplianceAssignments(nextSettings);
+    persistUserPermissions(nextSettings.userPermissions);
 
     logSettingsAction({
       action: existing ? 'update_user_permission_identity' : 'add_user_permission_identity',
@@ -660,7 +811,7 @@ export function useAdminSettings() {
     });
 
     return nextPermission;
-  }, [settings, logSettingsAction]);
+  }, [apiModeEnabled, logSettingsAction, persistUserPermissions]);
 
   const deleteUserPermission = useCallback((id: string) => {
     const existing = settingsRef.current.userPermissions.find((entry) => entry.id === id);
@@ -672,6 +823,7 @@ export function useAdminSettings() {
 
     setSettings(nextSettings);
     refreshMissedComplianceAssignments(nextSettings);
+    persistUserPermissions(nextSettings.userPermissions);
 
     if (existing) {
       logSettingsAction({
@@ -684,7 +836,7 @@ export function useAdminSettings() {
         },
       });
     }
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistUserPermissions]);
 
   const updateHealthOfficialsRequiredDays = useCallback((days: WorkDay[]) => {
     const normalized = normalizeRequiredCoverageDays(days);
@@ -692,18 +844,18 @@ export function useAdminSettings() {
       ...prev,
       healthOfficialsRequiredDays: normalized,
     }));
+    persistAdminSetting('health_officials_required_days', normalized);
 
     logSettingsAction({
       action: 'update_coverage_days',
       description: 'Updated required coverage days for Health & Safety officials',
       metadata: { selectedDays: normalized.join(', ') },
     });
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const updateComplianceScoring = useCallback((updates: Partial<ComplianceScoringSettings>) => {
-    setSettings((prev) => ({
-      ...prev,
-      complianceScoring: {
+    setSettings((prev) => {
+      const nextComplianceScoring = {
         ...DEFAULT_COMPLIANCE_SCORING_SETTINGS,
         ...(prev.complianceScoring ?? {}),
         ...updates,
@@ -712,87 +864,117 @@ export function useAdminSettings() {
           ...(prev.complianceScoring?.weights ?? {}),
           ...(updates.weights ?? {}),
         },
-      },
-    }));
+      };
+
+      persistAdminSetting('compliance_scoring', nextComplianceScoring);
+
+      return {
+        ...prev,
+        complianceScoring: nextComplianceScoring,
+      };
+    });
 
     logSettingsAction({
       action: 'update_compliance_scoring',
       description: 'Updated compliance scoring settings',
     });
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const updateDrillOperationTypes = useCallback((operationTypes: DrillOperationType[]) => {
     setSettings((prev) => ({
       ...prev,
       drillOperationTypes: operationTypes,
     }));
+    persistAdminSetting('drill_operation_types', operationTypes);
 
     logSettingsAction({
       action: 'update_drill_operation_types',
       description: 'Updated drill and emergency operation type settings',
       metadata: { count: operationTypes.length },
     });
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const updateDrillSuccessCriteria = useCallback((updates: Partial<DrillSuccessCriteria>) => {
-    setSettings((prev) => ({
-      ...prev,
-      drillSuccessCriteria: {
+    setSettings((prev) => {
+      const nextDrillSuccessCriteria = {
         ...DEFAULT_DRILL_SUCCESS_CRITERIA,
         ...(prev.drillSuccessCriteria ?? {}),
         ...updates,
-      },
-    }));
+      };
+
+      persistAdminSetting('drill_success_criteria', nextDrillSuccessCriteria);
+
+      return {
+        ...prev,
+        drillSuccessCriteria: nextDrillSuccessCriteria,
+      };
+    });
 
     logSettingsAction({
       action: 'update_drill_success_criteria',
       description: 'Updated drill success criteria thresholds',
     });
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const updateSupportedLanguages = useCallback((languages: SystemLanguage[]) => {
     const normalized = normalizeSupportedLanguages(languages);
 
-    setSettings((prev) => ({
-      ...prev,
-      supportedLanguages: normalized,
-      defaultLanguage: normalizeDefaultLanguage(prev.defaultLanguage, normalized),
-    }));
+    setSettings((prev) => {
+      const nextDefaultLanguage = normalizeDefaultLanguage(prev.defaultLanguage, normalized);
+      persistAdminSetting('supported_languages', normalized);
+      persistAdminSetting('default_language', nextDefaultLanguage);
+
+      return {
+        ...prev,
+        supportedLanguages: normalized,
+        defaultLanguage: nextDefaultLanguage,
+      };
+    });
 
     logSettingsAction({
       action: 'update_supported_languages',
       description: 'Updated supported system languages',
       metadata: { count: normalized.length },
     });
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const updateDefaultLanguage = useCallback((language: SystemLanguage) => {
-    setSettings((prev) => ({
-      ...prev,
-      defaultLanguage: normalizeDefaultLanguage(language, prev.supportedLanguages),
-    }));
+    setSettings((prev) => {
+      const nextDefaultLanguage = normalizeDefaultLanguage(language, prev.supportedLanguages);
+      persistAdminSetting('default_language', nextDefaultLanguage);
+      return {
+        ...prev,
+        defaultLanguage: nextDefaultLanguage,
+      };
+    });
 
     logSettingsAction({
       action: 'update_default_language',
       description: `Updated default system language to ${language}`,
     });
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const updateBranding = useCallback((updates: Partial<BrandingSettings>) => {
-    setSettings((prev) => ({
-      ...prev,
-      branding: normalizeBranding({
+    setSettings((prev) => {
+      const nextBranding = normalizeBranding({
         ...DEFAULT_BRANDING_SETTINGS,
         ...(prev.branding ?? {}),
         ...updates,
-      }),
-    }));
+      });
+
+      persistAdminSetting('branding', nextBranding);
+
+      return {
+        ...prev,
+        branding: nextBranding,
+      };
+    });
 
     logSettingsAction({
       action: 'update_branding_settings',
       description: 'Updated application branding settings',
     });
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   // Compliance check operations
   const addComplianceCheck = useCallback((check: Omit<ComplianceCheck, 'id'>) => {

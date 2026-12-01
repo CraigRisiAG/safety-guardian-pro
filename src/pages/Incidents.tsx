@@ -39,7 +39,13 @@ import { useAuthFetch } from '@/hooks/useAuthFetch';
 import { canResolveIncidentsForUser, findCurrentUserPermission, getScopedAreaIds, isSuperAdminPermission } from '@/lib/personnelAccess';
 import { logAuditEvent } from '@/lib/auditLog';
 import { notifyIncidentReported } from '@/lib/notifications';
-import { createIncidentInApi, fetchIncidentsFromApi, isApiSafetyModeEnabled } from '@/services/safetyApi';
+import {
+  createIncidentInApi,
+  deleteIncidentInApi,
+  fetchIncidentsFromApi,
+  isApiSafetyModeEnabled,
+  updateIncidentInApi,
+} from '@/services/safetyApi';
 
 const severityStyles = {
   low: 'bg-info-muted text-info border-info/20',
@@ -593,7 +599,7 @@ export default function Incidents() {
     }
   };
 
-  const handleEditSave = (
+  const handleEditSave = async (
     incidentId: string,
     updates: {
       title: string;
@@ -609,43 +615,68 @@ export default function Incidents() {
       return;
     }
 
-    setIncidents((previous) => {
-      const originalIncident = previous.find((incident) => incident.id === incidentId);
-      const next = previous.map((incident) =>
-        incident.id === incidentId ? buildUpdatedIncident(incident, updates) : incident,
-      );
-
-      if (originalIncident) {
-        logAuditEvent({
-          module: 'incidents',
-          action: 'update_incident',
-          description: `Updated incident "${originalIncident.title}"`,
-          location: {
-            buildingId: originalIncident.location.buildingId,
-            floorId: originalIncident.location.floorId,
-            areaId: originalIncident.location.areaId,
-          },
-          metadata: {
-            status: updates.status,
-          },
+    if (apiSafetyModeEnabled) {
+      try {
+        await updateIncidentInApi(authFetch, incidentId, {
+          title: updates.title,
+          description: updates.description,
+          severity: updates.severity,
+          status: updates.status,
         });
-      }
 
-      return next;
-    });
+        const apiIncidents = await fetchIncidentsFromApi(authFetch, settings.buildings);
+        setIncidents(apiIncidents);
+      } catch {
+        setIncidents((previous) => previous.map((incident) =>
+          incident.id === incidentId ? buildUpdatedIncident(incident, updates) : incident,
+        ));
+      }
+    } else {
+      setIncidents((previous) => previous.map((incident) =>
+        incident.id === incidentId ? buildUpdatedIncident(incident, updates) : incident,
+      ));
+    }
+
+    const originalIncident = incidents.find((incident) => incident.id === incidentId);
+    if (originalIncident) {
+      logAuditEvent({
+        module: 'incidents',
+        action: 'update_incident',
+        description: `Updated incident "${originalIncident.title}"`,
+        location: {
+          buildingId: originalIncident.location.buildingId,
+          floorId: originalIncident.location.floorId,
+          areaId: originalIncident.location.areaId,
+        },
+        metadata: {
+          status: updates.status,
+        },
+      });
+    }
+
     setEditingIncident(null);
     toast.success('Incident updated successfully');
   };
 
   const [deletingIncident, setDeletingIncident] = useState<Incident | null>(null);
 
-  const handleDeleteIncident = (incidentId: string) => {
+  const handleDeleteIncident = async (incidentId: string) => {
     if (!isSuperAdmin) {
       toast.error('Only System Super Admins can delete incidents');
       return;
     }
     const targetIncident = incidents.find((incident) => incident.id === incidentId);
-    setIncidents((previous) => previous.filter((incident) => incident.id !== incidentId));
+    if (apiSafetyModeEnabled) {
+      try {
+        await deleteIncidentInApi(authFetch, incidentId);
+        const apiIncidents = await fetchIncidentsFromApi(authFetch, settings.buildings);
+        setIncidents(apiIncidents);
+      } catch {
+        setIncidents((previous) => previous.filter((incident) => incident.id !== incidentId));
+      }
+    } else {
+      setIncidents((previous) => previous.filter((incident) => incident.id !== incidentId));
+    }
 
     if (targetIncident) {
       logAuditEvent({

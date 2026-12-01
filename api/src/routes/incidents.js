@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { logAdminAction } from "../db/admin-audit.js";
 import { query } from "../db/pool.js";
-import { isAdminRole } from "../middleware/authorize.js";
+import { isAdminRole, requireRoles } from "../middleware/authorize.js";
 
 const listSchema = z.object({
   limit: z.coerce.number().int().positive().max(100).default(25),
@@ -15,6 +15,15 @@ const createSchema = z.object({
   title: z.string().min(3).max(200),
   description: z.string().max(4_000).optional(),
   severity: z.enum(["low", "medium", "high", "critical"]),
+  location: z.string().max(200).optional(),
+  occurredAt: z.string().datetime().optional()
+});
+
+const updateSchema = z.object({
+  title: z.string().min(3).max(200).optional(),
+  description: z.string().max(4_000).optional(),
+  severity: z.enum(["low", "medium", "high", "critical"]).optional(),
+  status: z.enum(["open", "investigating", "resolved", "closed"]).optional(),
   location: z.string().max(200).optional(),
   occurredAt: z.string().datetime().optional()
 });
@@ -143,6 +152,156 @@ incidentsRouter.post("/", async (req, res, next) => {
       data: insertResult.rows[0],
       requestId: req.requestId
     });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+incidentsRouter.patch("/:incidentId", requireRoles(["site-admin", "org-admin", "super-admin"]), async (req, res, next) => {
+  try {
+    const parsed = updateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: "Validation Error",
+        message: "Invalid incident update payload.",
+        requestId: req.requestId
+      });
+    }
+
+    const incidentId = Number(req.params.incidentId);
+    if (!Number.isFinite(incidentId)) {
+      return res.status(400).json({
+        error: "Validation Error",
+        message: "incidentId must be numeric.",
+        requestId: req.requestId
+      });
+    }
+
+    const orgId = req.auth.orgId;
+    const actorUserId = Number(req.auth.sub);
+
+    const fields = [];
+    const values = [];
+
+    if (parsed.data.title !== undefined) {
+      values.push(parsed.data.title);
+      fields.push(`title = $${values.length}`);
+    }
+
+    if (parsed.data.description !== undefined) {
+      values.push(parsed.data.description);
+      fields.push(`description = $${values.length}`);
+    }
+
+    if (parsed.data.severity !== undefined) {
+      values.push(parsed.data.severity);
+      fields.push(`severity = $${values.length}`);
+    }
+
+    if (parsed.data.status !== undefined) {
+      values.push(parsed.data.status);
+      fields.push(`status = $${values.length}`);
+    }
+
+    if (parsed.data.location !== undefined) {
+      values.push(parsed.data.location);
+      fields.push(`location = $${values.length}`);
+    }
+
+    if (parsed.data.occurredAt !== undefined) {
+      values.push(parsed.data.occurredAt);
+      fields.push(`occurred_at = $${values.length}::timestamptz`);
+    }
+
+    if (fields.length === 0) {
+      return res.status(400).json({
+        error: "Validation Error",
+        message: "At least one field must be provided for update.",
+        requestId: req.requestId
+      });
+    }
+
+    values.push(orgId, incidentId);
+
+    const result = await query(
+      `
+        UPDATE incidents
+        SET
+          ${fields.join(",\n          ")},
+          updated_at = NOW()
+        WHERE organization_id = $${values.length - 1}
+          AND id = $${values.length}
+        RETURNING id, site_id, incident_number, title, description, severity, status, location, occurred_at, reported_by_user_id
+      `,
+      values
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({
+        error: "Not Found",
+        message: "Incident not found.",
+        requestId: req.requestId
+      });
+    }
+
+    await logAdminAction({
+      userId: actorUserId,
+      action: "UPDATE_INCIDENT",
+      entityType: "incidents",
+      entityId: incidentId,
+      changes: parsed.data
+    });
+
+    return res.json({
+      data: result.rows[0],
+      requestId: req.requestId
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+incidentsRouter.delete("/:incidentId", requireRoles(["org-admin", "super-admin"]), async (req, res, next) => {
+  try {
+    const incidentId = Number(req.params.incidentId);
+    if (!Number.isFinite(incidentId)) {
+      return res.status(400).json({
+        error: "Validation Error",
+        message: "incidentId must be numeric.",
+        requestId: req.requestId
+      });
+    }
+
+    const orgId = req.auth.orgId;
+    const actorUserId = Number(req.auth.sub);
+
+    const result = await query(
+      `
+        DELETE FROM incidents
+        WHERE organization_id = $1
+          AND id = $2
+        RETURNING id
+      `,
+      [orgId, incidentId]
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({
+        error: "Not Found",
+        message: "Incident not found.",
+        requestId: req.requestId
+      });
+    }
+
+    await logAdminAction({
+      userId: actorUserId,
+      action: "DELETE_INCIDENT",
+      entityType: "incidents",
+      entityId: incidentId,
+      changes: null
+    });
+
+    return res.status(204).send();
   } catch (error) {
     return next(error);
   }
