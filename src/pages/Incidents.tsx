@@ -35,9 +35,11 @@ import { Bar, BarChart, CartesianGrid, Legend, Line, ResponsiveContainer, Toolti
 import { useAdminSettings } from '@/hooks/useAdminSettings';
 import { loadIncidentsFromStorage, saveIncidentsToStorage } from '@/lib/incidentsStorage';
 import { useAuth } from '@/contexts/AuthContext';
+import { useAuthFetch } from '@/hooks/useAuthFetch';
 import { canResolveIncidentsForUser, findCurrentUserPermission, getScopedAreaIds, isSuperAdminPermission } from '@/lib/personnelAccess';
 import { logAuditEvent } from '@/lib/auditLog';
 import { notifyIncidentReported } from '@/lib/notifications';
+import { createIncidentInApi, fetchIncidentsFromApi, isApiSafetyModeEnabled } from '@/services/safetyApi';
 
 const severityStyles = {
   low: 'bg-info-muted text-info border-info/20',
@@ -73,6 +75,8 @@ const statusStyles = {
 export default function Incidents() {
   const { settings } = useAdminSettings();
   const { user } = useAuth();
+  const authFetch = useAuthFetch();
+  const apiSafetyModeEnabled = isApiSafetyModeEnabled();
   const [incidents, setIncidents] = useState<Incident[]>(() => loadIncidentsFromStorage());
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingIncident, setEditingIncident] = useState<Incident | null>(null);
@@ -108,8 +112,35 @@ export default function Incidents() {
   }, [incidents, isSuperAdmin, scopedAreaIds]);
 
   useEffect(() => {
-    saveIncidentsToStorage(incidents);
-  }, [incidents]);
+    if (!apiSafetyModeEnabled) {
+      saveIncidentsToStorage(incidents);
+    }
+  }, [apiSafetyModeEnabled, incidents]);
+
+  useEffect(() => {
+    if (!apiSafetyModeEnabled || !user) {
+      return;
+    }
+
+    let active = true;
+
+    const loadFromApi = async () => {
+      try {
+        const apiIncidents = await fetchIncidentsFromApi(authFetch, settings.buildings);
+        if (active) {
+          setIncidents(apiIncidents);
+        }
+      } catch {
+        // Keep local fallback state when API is unavailable.
+      }
+    };
+
+    loadFromApi();
+
+    return () => {
+      active = false;
+    };
+  }, [apiSafetyModeEnabled, authFetch, settings.buildings, user]);
 
   const getLocationName = (incident: Incident) => {
     const building = settings.buildings.find((b) => b.id === incident.location.buildingId);
@@ -485,7 +516,7 @@ export default function Incidents() {
     };
   };
 
-  const handleSubmit = (data: {
+  const handleSubmit = async (data: {
     title: string;
     description: string;
     severity: IncidentSeverity;
@@ -516,7 +547,23 @@ export default function Incidents() {
       },
       customFieldValues: data.customFieldValues,
     };
-    setIncidents((previous) => [newIncident, ...previous]);
+    if (apiSafetyModeEnabled) {
+      try {
+        await createIncidentInApi(authFetch, {
+          title: data.title,
+          description: data.description,
+          severity: data.severity,
+          location: newIncident.location,
+        });
+
+        const apiIncidents = await fetchIncidentsFromApi(authFetch, settings.buildings);
+        setIncidents(apiIncidents);
+      } catch {
+        setIncidents((previous) => [newIncident, ...previous]);
+      }
+    } else {
+      setIncidents((previous) => [newIncident, ...previous]);
+    }
     logAuditEvent({
       module: 'incidents',
       action: 'create_incident',

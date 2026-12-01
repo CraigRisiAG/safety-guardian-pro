@@ -10,6 +10,7 @@ import { formatDistanceToNow } from 'date-fns';
 import { useDrillStatus } from '@/hooks/useDrillStatus';
 import { useAdminSettings } from '@/hooks/useAdminSettings';
 import { useAuth } from '@/contexts/AuthContext';
+import { useAuthFetch } from '@/hooks/useAuthFetch';
 import {
   addCheckInsToStorage,
   getCheckInsStorageSnapshot,
@@ -27,6 +28,11 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
+import {
+  fetchCheckInsForDrillFromApi,
+  isApiSafetyModeEnabled,
+  upsertCheckInInApi,
+} from '@/services/safetyApi';
 
 const drillTypeLabels = {
   fire: 'Fire Drill',
@@ -40,6 +46,8 @@ export default function CheckIn() {
   const { activeDrill } = useDrillStatus();
   const { settings } = useAdminSettings();
   const { user } = useAuth();
+  const authFetch = useAuthFetch();
+  const apiSafetyModeEnabled = isApiSafetyModeEnabled();
 
   const [checkIns, setCheckIns] = useState<SafetyCheckIn[]>([]);
   const [storageSnapshot, setStorageSnapshot] = useState<string | null>(getCheckInsStorageSnapshot());
@@ -59,10 +67,39 @@ export default function CheckIn() {
       setCheckIns([]);
       return;
     }
-    setCheckIns(loadCheckInsForDrill(activeDrill.id));
-  }, [activeDrill]);
+
+    let active = true;
+
+    const loadCheckIns = async () => {
+      if (apiSafetyModeEnabled && user) {
+        try {
+          const apiCheckIns = await fetchCheckInsForDrillFromApi(authFetch, activeDrill.id, settings.buildings);
+          if (active) {
+            setCheckIns(apiCheckIns);
+          }
+          return;
+        } catch {
+          // Fallback to local storage below.
+        }
+      }
+
+      if (active) {
+        setCheckIns(loadCheckInsForDrill(activeDrill.id));
+      }
+    };
+
+    loadCheckIns();
+
+    return () => {
+      active = false;
+    };
+  }, [activeDrill, apiSafetyModeEnabled, authFetch, settings.buildings, user]);
 
   useEffect(() => {
+    if (apiSafetyModeEnabled) {
+      return;
+    }
+
     const syncCheckIns = () => {
       const snapshot = getCheckInsStorageSnapshot();
       if (snapshot !== storageSnapshot) {
@@ -80,7 +117,7 @@ export default function CheckIn() {
       window.removeEventListener('storage', syncCheckIns);
       clearInterval(intervalId);
     };
-  }, [activeDrill, storageSnapshot]);
+  }, [activeDrill, apiSafetyModeEnabled, storageSnapshot]);
 
   const building = useMemo(
     () => activeDrill ? settings.buildings.find((entry) => entry.id === activeDrill.location.buildingId) ?? null : null,
@@ -280,7 +317,35 @@ export default function CheckIn() {
     setStorageSnapshot(getCheckInsStorageSnapshot());
   };
 
-  const handleCheckIn = (data: {
+  const persistEntriesWithApi = async (entries: SafetyCheckIn[]) => {
+    if (apiSafetyModeEnabled) {
+      try {
+        await Promise.all(
+          entries.map((entry) =>
+            upsertCheckInInApi(authFetch, {
+              drillId: entry.drillId,
+              userId: entry.personnelId,
+              status: entry.status,
+              notes: entry.notes,
+              location: `${entry.location.buildingId}/${entry.location.floorId}/${entry.location.areaId}`,
+            }),
+          ),
+        );
+
+        if (activeDrill) {
+          const apiCheckIns = await fetchCheckInsForDrillFromApi(authFetch, activeDrill.id, settings.buildings);
+          setCheckIns(apiCheckIns);
+        }
+        return;
+      } catch {
+        // Fallback to local persistence.
+      }
+    }
+
+    persistEntries(entries);
+  };
+
+  const handleCheckIn = async (data: {
     status: 'safe' | 'needs-assistance';
     floorId: string;
     areaId: string;
@@ -328,7 +393,7 @@ export default function CheckIn() {
       checkedInAt: new Date(),
     }));
 
-    persistEntries([primaryCheckIn, ...colleagueEntries]);
+    await persistEntriesWithApi([primaryCheckIn, ...colleagueEntries]);
 
     logAuditEvent({
       module: 'checkin',
@@ -349,7 +414,7 @@ export default function CheckIn() {
     toast.success(totalPeople > 1 ? `${totalPeople} people checked in` : 'Check-in saved');
   };
 
-  const handleCheckInColleague = () => {
+  const handleCheckInColleague = async () => {
     if (!activeDrill || !user || !colleagueFloorId || !colleagueAreaId) {
       toast.error('Select floor and section');
       return;
@@ -396,7 +461,7 @@ export default function CheckIn() {
       notes: colleagueNotes || undefined,
     };
 
-    persistEntries([entry]);
+    await persistEntriesWithApi([entry]);
 
     logAuditEvent({
       module: 'checkin',

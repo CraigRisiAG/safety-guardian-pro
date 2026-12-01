@@ -29,9 +29,11 @@ import { useAdminSettings } from '@/hooks/useAdminSettings';
 import { Badge } from '@/components/ui/badge';
 import { loadDrillsFromStorage, saveDrillsToStorage } from '@/lib/drillsStorage';
 import { useAuth } from '@/contexts/AuthContext';
+import { useAuthFetch } from '@/hooks/useAuthFetch';
 import { canStartDrillsForUser, findCurrentUserPermission, getScopedAreaIds, isSuperAdminPermission } from '@/lib/personnelAccess';
 import { logAuditEvent } from '@/lib/auditLog';
 import { notifyDrillStarted } from '@/lib/notifications';
+import { createDrillInApi, fetchDrillsFromApi, isApiSafetyModeEnabled } from '@/services/safetyApi';
 import {
   DEFAULT_DRILL_OPERATION_TYPES,
   DEFAULT_DRILL_SUCCESS_CRITERIA,
@@ -160,6 +162,8 @@ export default function Drills() {
     updateDrillSuccessCriteria,
   } = useAdminSettings();
   const { user } = useAuth();
+  const authFetch = useAuthFetch();
+  const apiSafetyModeEnabled = isApiSafetyModeEnabled();
 
   const currentPermission = useMemo(
     () => findCurrentUserPermission(user, settings.userPermissions),
@@ -237,10 +241,37 @@ export default function Drills() {
   }, [isSuperAdmin, settings.buildings, scopedAreaIds]);
 
   useEffect(() => {
-    saveDrillsToStorage(drills);
-  }, [drills]);
+    if (!apiSafetyModeEnabled) {
+      saveDrillsToStorage(drills);
+    }
+  }, [apiSafetyModeEnabled, drills]);
 
-  const handleStartDrill = (data: {
+  useEffect(() => {
+    if (!apiSafetyModeEnabled || !user) {
+      return;
+    }
+
+    let active = true;
+
+    const loadFromApi = async () => {
+      try {
+        const apiDrills = await fetchDrillsFromApi(authFetch, settings.buildings);
+        if (active) {
+          setDrills(apiDrills);
+        }
+      } catch {
+        // Keep local fallback if API is unavailable.
+      }
+    };
+
+    loadFromApi();
+
+    return () => {
+      active = false;
+    };
+  }, [apiSafetyModeEnabled, authFetch, settings.buildings, user]);
+
+  const handleStartDrill = async (data: {
     type: DrillType;
     operationCategory: 'drill' | 'emergency';
     operationLabel: string;
@@ -272,7 +303,22 @@ export default function Drills() {
       startedAt: new Date(),
       initiatedBy: 'Safety Officer',
     };
-    setDrills((previous) => [newDrill, ...previous]);
+    if (apiSafetyModeEnabled) {
+      try {
+        await createDrillInApi(authFetch, {
+          type: data.type,
+          status: 'active',
+          startTime: new Date(),
+          operationLabel: data.operationLabel,
+        });
+        const apiDrills = await fetchDrillsFromApi(authFetch, settings.buildings);
+        setDrills(apiDrills);
+      } catch {
+        setDrills((previous) => [newDrill, ...previous]);
+      }
+    } else {
+      setDrills((previous) => [newDrill, ...previous]);
+    }
     logAuditEvent({
       module: 'drills',
       action: 'start_drill',
@@ -302,7 +348,7 @@ export default function Drills() {
     }
   };
 
-  const handleScheduleDrill = (data: {
+  const handleScheduleDrill = async (data: {
     type: DrillType;
     operationCategory: 'drill' | 'emergency';
     operationLabel: string;
@@ -336,7 +382,22 @@ export default function Drills() {
       initiatedBy: 'Safety Officer',
     };
 
-    setDrills((previous) => [newDrill, ...previous]);
+    if (apiSafetyModeEnabled) {
+      try {
+        await createDrillInApi(authFetch, {
+          type: data.type,
+          status: 'scheduled',
+          startTime: data.scheduledFor,
+          operationLabel: data.operationLabel,
+        });
+        const apiDrills = await fetchDrillsFromApi(authFetch, settings.buildings);
+        setDrills(apiDrills);
+      } catch {
+        setDrills((previous) => [newDrill, ...previous]);
+      }
+    } else {
+      setDrills((previous) => [newDrill, ...previous]);
+    }
     logAuditEvent({
       module: 'drills',
       action: 'schedule_drill',

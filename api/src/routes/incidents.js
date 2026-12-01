@@ -47,15 +47,21 @@ incidentsRouter.get("/", async (req, res, next) => {
       `
         SELECT
           i.id,
+          i.site_id,
           i.incident_number,
           i.title,
+          i.description,
           i.severity,
           i.status,
           i.location,
           i.occurred_at,
+          i.reported_by_user_id,
+          u.first_name AS reporter_first_name,
+          u.last_name AS reporter_last_name,
           s.name AS site_name
         FROM incidents i
         LEFT JOIN sites s ON s.id = i.site_id
+        LEFT JOIN users u ON u.id = i.reported_by_user_id
         ${whereClause}
         ORDER BY i.occurred_at DESC
         LIMIT $2
@@ -114,7 +120,7 @@ incidentsRouter.post("/", async (req, res, next) => {
           occurred_at
         )
         VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, $8, COALESCE($9::timestamptz, NOW()))
-        RETURNING id, incident_number, title, severity, status, occurred_at
+        RETURNING id, site_id, incident_number, title, description, severity, status, location, occurred_at, reported_by_user_id
       `,
       [orgId, siteId ?? null, incidentNumber, title, description ?? null, severity, location ?? null, reporterId, occurredAt ?? null]
     );

@@ -31,12 +31,21 @@ import { format, formatDistanceToNow } from 'date-fns';
 import { Progress } from '@/components/ui/progress';
 import { computeSafetyComplianceBreakdown } from '@/utils/safetyComplianceScore';
 import { useAuth } from '@/contexts/AuthContext';
+import { useAuthFetch } from '@/hooks/useAuthFetch';
 import { filterPersonnelByUserScope } from '@/lib/personnelAccess';
 import { processOverdueComplianceChecks } from '@/lib/complianceMonitoring';
+import {
+  createDrillInApi,
+  fetchDrillsFromApi,
+  fetchIncidentsFromApi,
+  isApiSafetyModeEnabled,
+} from '@/services/safetyApi';
 
 const Index = () => {
   const { settings, updateComplianceCheck, updateUserPermission, bulkAddUserPermissions, deleteUserPermission } = useAdminSettings();
   const { user } = useAuth();
+  const authFetch = useAuthFetch();
+  const apiSafetyModeEnabled = isApiSafetyModeEnabled();
   const [incidents, setIncidents] = useState(() => loadIncidentsFromStorage());
   const [drills, setDrills] = useState(() => loadDrillsFromStorage());
   const drillsStorageSnapshotRef = useRef<string | null>(getDrillsStorageSnapshot());
@@ -127,15 +136,53 @@ const Index = () => {
   })();
   
   useEffect(() => {
-    saveIncidentsToStorage(incidents);
-  }, [incidents]);
+    if (!apiSafetyModeEnabled) {
+      saveIncidentsToStorage(incidents);
+    }
+  }, [apiSafetyModeEnabled, incidents]);
 
   useEffect(() => {
-    saveDrillsToStorage(drills);
-    drillsStorageSnapshotRef.current = getDrillsStorageSnapshot();
-  }, [drills]);
+    if (!apiSafetyModeEnabled) {
+      saveDrillsToStorage(drills);
+      drillsStorageSnapshotRef.current = getDrillsStorageSnapshot();
+    }
+  }, [apiSafetyModeEnabled, drills]);
 
   useEffect(() => {
+    if (!apiSafetyModeEnabled || !user) {
+      return;
+    }
+
+    let active = true;
+
+    const loadFromApi = async () => {
+      try {
+        const [apiIncidents, apiDrills] = await Promise.all([
+          fetchIncidentsFromApi(authFetch, settings.buildings),
+          fetchDrillsFromApi(authFetch, settings.buildings),
+        ]);
+
+        if (active) {
+          setIncidents(apiIncidents);
+          setDrills(apiDrills);
+        }
+      } catch {
+        // Keep local fallback if API is unavailable.
+      }
+    };
+
+    loadFromApi();
+
+    return () => {
+      active = false;
+    };
+  }, [apiSafetyModeEnabled, authFetch, settings.buildings, user]);
+
+  useEffect(() => {
+    if (apiSafetyModeEnabled) {
+      return;
+    }
+
     const syncDrillsFromStorage = () => {
       const snapshot = getDrillsStorageSnapshot();
       if (snapshot !== drillsStorageSnapshotRef.current) {
@@ -151,7 +198,7 @@ const Index = () => {
       window.removeEventListener('storage', syncDrillsFromStorage);
       clearInterval(intervalId);
     };
-  }, []);
+  }, [apiSafetyModeEnabled]);
 
   useEffect(() => {
     processOverdueComplianceChecks({
@@ -208,7 +255,7 @@ const Index = () => {
     };
   };
 
-  const handleCreateScheduledDrill = (data: {
+  const handleCreateScheduledDrill = async (data: {
     type: DrillType;
     buildingIds: string[];
     floorIds: string[];
@@ -234,7 +281,22 @@ const Index = () => {
       initiatedBy: 'Safety Officer',
     };
 
-    setDrills((previous) => [newDrill, ...previous]);
+    if (apiSafetyModeEnabled) {
+      try {
+        await createDrillInApi(authFetch, {
+          type: data.type,
+          status: 'scheduled',
+          startTime: data.scheduledFor,
+          operationLabel: `${drillTypeLabels[data.type]} Scheduled`,
+        });
+        const apiDrills = await fetchDrillsFromApi(authFetch, settings.buildings);
+        setDrills(apiDrills);
+      } catch {
+        setDrills((previous) => [newDrill, ...previous]);
+      }
+    } else {
+      setDrills((previous) => [newDrill, ...previous]);
+    }
     setIsCreateDrillDialogOpen(false);
     toast.success('Scheduled drill created');
   };

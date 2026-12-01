@@ -51,7 +51,18 @@ export const useAuthFetch = () => {
           localStorage.removeItem("auth_token");
           window.location.href = "/login";
         }
-        throw new Error(`API Error: ${response.statusText}`);
+
+        let errorMessage = `API Error: ${response.statusText}`;
+        try {
+          const payload = (await response.json()) as { message?: string };
+          if (typeof payload?.message === "string" && payload.message.trim().length > 0) {
+            errorMessage = payload.message;
+          }
+        } catch {
+          // Keep default status text message when no JSON body is available.
+        }
+
+        throw new Error(errorMessage);
       }
 
       return response.json();

@@ -14,6 +14,7 @@ const createSchema = z.object({
   siteId: z.coerce.number().int().positive().optional(),
   drillName: z.string().min(3).max(200),
   drillType: z.string().min(2).max(60),
+  status: z.enum(["scheduled", "active"]).optional(),
   startTime: z.string().datetime().optional(),
   notes: z.string().max(2_000).optional()
 });
@@ -46,11 +47,14 @@ drillsRouter.get("/", async (req, res, next) => {
       `
         SELECT
           d.id,
+          d.site_id,
           d.drill_name,
           d.drill_type,
           d.status,
           d.start_time,
           d.end_time,
+          d.notes,
+          d.initiated_by_user_id,
           s.name AS site_name
         FROM drills d
         LEFT JOIN sites s ON s.id = d.site_id
@@ -84,7 +88,9 @@ drillsRouter.post("/", requireRoles(["site-admin", "org-admin", "super-admin"]),
 
     const orgId = req.auth.orgId;
     const initiatorId = Number(req.auth.sub);
-    const { siteId, drillName, drillType, startTime, notes } = parsed.data;
+    const { siteId, drillName, drillType, status, startTime, notes } = parsed.data;
+    const resolvedStatus = status ?? (startTime ? "scheduled" : "active");
+    const resolvedStartTime = startTime ?? (resolvedStatus === "active" ? new Date().toISOString() : null);
 
     const insertResult = await query(
       `
@@ -98,10 +104,10 @@ drillsRouter.post("/", requireRoles(["site-admin", "org-admin", "super-admin"]),
           initiated_by_user_id,
           notes
         )
-        VALUES ($1, $2, $3, $4, 'scheduled', $5::timestamptz, $6, $7)
-        RETURNING id, drill_name, drill_type, status, start_time
+        VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7, $8)
+        RETURNING id, site_id, drill_name, drill_type, status, start_time, end_time, notes, initiated_by_user_id
       `,
-      [orgId, siteId ?? null, drillName, drillType, startTime ?? null, initiatorId, notes ?? null]
+      [orgId, siteId ?? null, drillName, drillType, resolvedStatus, resolvedStartTime, initiatorId, notes ?? null]
     );
 
     await logAdminAction({
@@ -112,7 +118,8 @@ drillsRouter.post("/", requireRoles(["site-admin", "org-admin", "super-admin"]),
       changes: {
         drillName,
         drillType,
-        startTime: startTime ?? null
+        status: resolvedStatus,
+        startTime: resolvedStartTime
       }
     });
 
