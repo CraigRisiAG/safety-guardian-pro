@@ -461,6 +461,71 @@ export function useAdminSettings() {
             ? (byKey.get('drill_operation_types') as DrillOperationType[])
             : prev.drillOperationTypes;
 
+          const complianceChecks = Array.isArray(byKey.get('compliance_checks'))
+            ? (byKey.get('compliance_checks') as ComplianceCheck[]).map((check) => ({
+                ...check,
+                lastCompleted: check.lastCompleted ? new Date(check.lastCompleted as string | number | Date) : undefined,
+                nextDue: new Date(check.nextDue as string | number | Date),
+                startDate: check.startDate ? new Date(check.startDate as string | number | Date) : undefined,
+                endDate: check.endDate ? new Date(check.endDate as string | number | Date) : undefined,
+                lastMissedDueAt: check.lastMissedDueAt
+                  ? new Date(check.lastMissedDueAt as string | number | Date)
+                  : undefined,
+                lastMissedNotificationAt: check.lastMissedNotificationAt
+                  ? new Date(check.lastMissedNotificationAt as string | number | Date)
+                  : undefined,
+                floorIds: Array.isArray(check.floorIds) ? check.floorIds : [],
+                areaIds: Array.isArray(check.areaIds) ? check.areaIds : [],
+                assignedUsers: Array.isArray(check.assignedUsers) ? check.assignedUsers : [],
+                assignedSafetyRoles: Array.isArray(check.assignedSafetyRoles) ? check.assignedSafetyRoles : [],
+                recurrencePattern: check.recurrencePattern || (check.isRecurring ? 'monthly_same_date' : 'none'),
+                recurrenceWeekOfMonth:
+                  check.recurrenceWeekOfMonth === 1 ||
+                  check.recurrenceWeekOfMonth === 2 ||
+                  check.recurrenceWeekOfMonth === 3 ||
+                  check.recurrenceWeekOfMonth === 4 ||
+                  check.recurrenceWeekOfMonth === 'last'
+                    ? check.recurrenceWeekOfMonth
+                    : undefined,
+                recurrenceWeekday:
+                  check.recurrenceWeekday === 0 ||
+                  check.recurrenceWeekday === 1 ||
+                  check.recurrenceWeekday === 2 ||
+                  check.recurrenceWeekday === 3 ||
+                  check.recurrenceWeekday === 4 ||
+                  check.recurrenceWeekday === 5 ||
+                  check.recurrenceWeekday === 6
+                    ? check.recurrenceWeekday
+                    : undefined,
+                trainingDetails: check.trainingDetails
+                  ? {
+                      ...check.trainingDetails,
+                      assignedDate: check.trainingDetails.assignedDate
+                        ? new Date(check.trainingDetails.assignedDate as string | number | Date)
+                        : undefined,
+                      lastOutcomeAt: check.trainingDetails.lastOutcomeAt
+                        ? new Date(check.trainingDetails.lastOutcomeAt as string | number | Date)
+                        : undefined,
+                      followUpDate: check.trainingDetails.followUpDate
+                        ? new Date(check.trainingDetails.followUpDate as string | number | Date)
+                        : undefined,
+                    }
+                  : undefined,
+              }))
+            : prev.complianceChecks;
+
+          const safetyCheckItems = Array.isArray(byKey.get('safety_check_items'))
+            ? (byKey.get('safety_check_items') as SafetyCheckItem[])
+            : prev.safetyCheckItems;
+
+          const customIncidentFields = Array.isArray(byKey.get('custom_incident_fields'))
+            ? (byKey.get('custom_incident_fields') as CustomIncidentField[])
+            : prev.customIncidentFields;
+
+          const checkTypeFields = Array.isArray(byKey.get('check_type_fields'))
+            ? (byKey.get('check_type_fields') as CheckTypeField[])
+            : prev.checkTypeFields;
+
           const drillSuccessCriteriaValue = byKey.get('drill_success_criteria');
           const drillSuccessCriteriaPatch =
             drillSuccessCriteriaValue && typeof drillSuccessCriteriaValue === 'object'
@@ -475,6 +540,10 @@ export function useAdminSettings() {
             healthOfficialsRequiredDays,
             complianceScoring,
             drillOperationTypes,
+            complianceChecks,
+            safetyCheckItems,
+            customIncidentFields,
+            checkTypeFields,
             drillSuccessCriteria: {
               ...DEFAULT_DRILL_SUCCESS_CRITERIA,
               ...(prev.drillSuccessCriteria ?? {}),
@@ -982,10 +1051,15 @@ export function useAdminSettings() {
       ...check,
       id: `check-${Date.now()}`,
     };
-    setSettings((prev) => ({
-      ...prev,
-      complianceChecks: [...prev.complianceChecks, newCheck],
-    }));
+    setSettings((prev) => {
+      const nextComplianceChecks = [...prev.complianceChecks, newCheck];
+      persistAdminSetting('compliance_checks', nextComplianceChecks);
+
+      return {
+        ...prev,
+        complianceChecks: nextComplianceChecks,
+      };
+    });
 
     logSettingsAction({
       action: 'add_compliance_check',
@@ -1021,17 +1095,23 @@ export function useAdminSettings() {
     }
 
     return newCheck;
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const updateComplianceCheck = useCallback((id: string, updates: Partial<ComplianceCheck>) => {
     const existing = settingsRef.current.complianceChecks.find((entry) => entry.id === id);
 
-    setSettings((prev) => ({
-      ...prev,
-      complianceChecks: prev.complianceChecks.map((c) =>
+    setSettings((prev) => {
+      const nextComplianceChecks = prev.complianceChecks.map((c) =>
         c.id === id ? { ...c, ...updates } : c
-      ),
-    }));
+      );
+
+      persistAdminSetting('compliance_checks', nextComplianceChecks);
+
+      return {
+        ...prev,
+        complianceChecks: nextComplianceChecks,
+      };
+    });
 
     if (existing) {
       logSettingsAction({
@@ -1045,15 +1125,20 @@ export function useAdminSettings() {
         },
       });
     }
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const deleteComplianceCheck = useCallback((id: string) => {
     const existing = settingsRef.current.complianceChecks.find((entry) => entry.id === id);
 
-    setSettings((prev) => ({
-      ...prev,
-      complianceChecks: prev.complianceChecks.filter((c) => c.id !== id),
-    }));
+    setSettings((prev) => {
+      const nextComplianceChecks = prev.complianceChecks.filter((c) => c.id !== id);
+      persistAdminSetting('compliance_checks', nextComplianceChecks);
+
+      return {
+        ...prev,
+        complianceChecks: nextComplianceChecks,
+      };
+    });
 
     if (existing) {
       logSettingsAction({
@@ -1067,7 +1152,7 @@ export function useAdminSettings() {
         },
       });
     }
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   // Safety check item operations
   const addSafetyCheckItem = useCallback((item: Omit<SafetyCheckItem, 'id'>) => {
@@ -1075,10 +1160,15 @@ export function useAdminSettings() {
       ...item,
       id: `item-${Date.now()}`,
     };
-    setSettings((prev) => ({
-      ...prev,
-      safetyCheckItems: [...prev.safetyCheckItems, newItem],
-    }));
+    setSettings((prev) => {
+      const nextSafetyCheckItems = [...prev.safetyCheckItems, newItem];
+      persistAdminSetting('safety_check_items', nextSafetyCheckItems);
+
+      return {
+        ...prev,
+        safetyCheckItems: nextSafetyCheckItems,
+      };
+    });
 
     logSettingsAction({
       action: 'add_safety_check_item',
@@ -1086,17 +1176,22 @@ export function useAdminSettings() {
     });
 
     return newItem;
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const updateSafetyCheckItem = useCallback((id: string, updates: Partial<SafetyCheckItem>) => {
     const existing = settingsRef.current.safetyCheckItems.find((entry) => entry.id === id);
 
-    setSettings((prev) => ({
-      ...prev,
-      safetyCheckItems: prev.safetyCheckItems.map((i) =>
+    setSettings((prev) => {
+      const nextSafetyCheckItems = prev.safetyCheckItems.map((i) =>
         i.id === id ? { ...i, ...updates } : i
-      ),
-    }));
+      );
+      persistAdminSetting('safety_check_items', nextSafetyCheckItems);
+
+      return {
+        ...prev,
+        safetyCheckItems: nextSafetyCheckItems,
+      };
+    });
 
     if (existing) {
       logSettingsAction({
@@ -1104,15 +1199,20 @@ export function useAdminSettings() {
         description: `Updated safety check item "${existing.name}"`,
       });
     }
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const deleteSafetyCheckItem = useCallback((id: string) => {
     const existing = settingsRef.current.safetyCheckItems.find((entry) => entry.id === id);
 
-    setSettings((prev) => ({
-      ...prev,
-      safetyCheckItems: prev.safetyCheckItems.filter((i) => i.id !== id),
-    }));
+    setSettings((prev) => {
+      const nextSafetyCheckItems = prev.safetyCheckItems.filter((i) => i.id !== id);
+      persistAdminSetting('safety_check_items', nextSafetyCheckItems);
+
+      return {
+        ...prev,
+        safetyCheckItems: nextSafetyCheckItems,
+      };
+    });
 
     if (existing) {
       logSettingsAction({
@@ -1120,7 +1220,7 @@ export function useAdminSettings() {
         description: `Deleted safety check item "${existing.name}"`,
       });
     }
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   // Custom incident field operations
   const addCustomIncidentField = useCallback((field: Omit<CustomIncidentField, 'id'>) => {
@@ -1128,10 +1228,15 @@ export function useAdminSettings() {
       ...field,
       id: `field-${Date.now()}`,
     };
-    setSettings((prev) => ({
-      ...prev,
-      customIncidentFields: [...prev.customIncidentFields, newField],
-    }));
+    setSettings((prev) => {
+      const nextCustomIncidentFields = [...prev.customIncidentFields, newField];
+      persistAdminSetting('custom_incident_fields', nextCustomIncidentFields);
+
+      return {
+        ...prev,
+        customIncidentFields: nextCustomIncidentFields,
+      };
+    });
 
     logSettingsAction({
       action: 'add_incident_field',
@@ -1139,17 +1244,22 @@ export function useAdminSettings() {
     });
 
     return newField;
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const updateCustomIncidentField = useCallback((id: string, updates: Partial<CustomIncidentField>) => {
     const existing = settingsRef.current.customIncidentFields.find((entry) => entry.id === id);
 
-    setSettings((prev) => ({
-      ...prev,
-      customIncidentFields: prev.customIncidentFields.map((f) =>
+    setSettings((prev) => {
+      const nextCustomIncidentFields = prev.customIncidentFields.map((f) =>
         f.id === id ? { ...f, ...updates } : f
-      ),
-    }));
+      );
+      persistAdminSetting('custom_incident_fields', nextCustomIncidentFields);
+
+      return {
+        ...prev,
+        customIncidentFields: nextCustomIncidentFields,
+      };
+    });
 
     if (existing) {
       logSettingsAction({
@@ -1157,15 +1267,20 @@ export function useAdminSettings() {
         description: `Updated custom incident field "${existing.label}"`,
       });
     }
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const deleteCustomIncidentField = useCallback((id: string) => {
     const existing = settingsRef.current.customIncidentFields.find((entry) => entry.id === id);
 
-    setSettings((prev) => ({
-      ...prev,
-      customIncidentFields: prev.customIncidentFields.filter((f) => f.id !== id),
-    }));
+    setSettings((prev) => {
+      const nextCustomIncidentFields = prev.customIncidentFields.filter((f) => f.id !== id);
+      persistAdminSetting('custom_incident_fields', nextCustomIncidentFields);
+
+      return {
+        ...prev,
+        customIncidentFields: nextCustomIncidentFields,
+      };
+    });
 
     if (existing) {
       logSettingsAction({
@@ -1173,15 +1288,20 @@ export function useAdminSettings() {
         description: `Deleted custom incident field "${existing.label}"`,
       });
     }
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   // Check type field operations
   const addCheckTypeField = useCallback((field: Omit<CheckTypeField, 'id'>) => {
     const newField: CheckTypeField = { ...field, id: buildUniqueId('ctfield') };
-    setSettings((prev) => ({
-      ...prev,
-      checkTypeFields: [...(prev.checkTypeFields || []), newField],
-    }));
+    setSettings((prev) => {
+      const nextCheckTypeFields = [...(prev.checkTypeFields || []), newField];
+      persistAdminSetting('check_type_fields', nextCheckTypeFields);
+
+      return {
+        ...prev,
+        checkTypeFields: nextCheckTypeFields,
+      };
+    });
 
     logSettingsAction({
       action: 'add_check_type_field',
@@ -1189,15 +1309,20 @@ export function useAdminSettings() {
     });
 
     return newField;
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const updateCheckTypeField = useCallback((id: string, updates: Partial<CheckTypeField>) => {
     const existing = (settingsRef.current.checkTypeFields || []).find((entry) => entry.id === id);
 
-    setSettings((prev) => ({
-      ...prev,
-      checkTypeFields: (prev.checkTypeFields || []).map((f) => (f.id === id ? { ...f, ...updates } : f)),
-    }));
+    setSettings((prev) => {
+      const nextCheckTypeFields = (prev.checkTypeFields || []).map((f) => (f.id === id ? { ...f, ...updates } : f));
+      persistAdminSetting('check_type_fields', nextCheckTypeFields);
+
+      return {
+        ...prev,
+        checkTypeFields: nextCheckTypeFields,
+      };
+    });
 
     if (existing) {
       logSettingsAction({
@@ -1205,15 +1330,20 @@ export function useAdminSettings() {
         description: `Updated check type field "${existing.label}"`,
       });
     }
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const deleteCheckTypeField = useCallback((id: string) => {
     const existing = (settingsRef.current.checkTypeFields || []).find((entry) => entry.id === id);
 
-    setSettings((prev) => ({
-      ...prev,
-      checkTypeFields: (prev.checkTypeFields || []).filter((f) => f.id !== id),
-    }));
+    setSettings((prev) => {
+      const nextCheckTypeFields = (prev.checkTypeFields || []).filter((f) => f.id !== id);
+      persistAdminSetting('check_type_fields', nextCheckTypeFields);
+
+      return {
+        ...prev,
+        checkTypeFields: nextCheckTypeFields,
+      };
+    });
 
     if (existing) {
       logSettingsAction({
@@ -1221,16 +1351,30 @@ export function useAdminSettings() {
         description: `Deleted check type field "${existing.label}"`,
       });
     }
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const resetToDefaults = useCallback(() => {
-    setSettings(getDefaultSettings());
+    const defaults = getDefaultSettings();
+    setSettings(defaults);
+
+    persistUserPermissions(defaults.userPermissions);
+    persistAdminSetting('health_officials_required_days', defaults.healthOfficialsRequiredDays);
+    persistAdminSetting('compliance_scoring', defaults.complianceScoring);
+    persistAdminSetting('drill_operation_types', defaults.drillOperationTypes);
+    persistAdminSetting('drill_success_criteria', defaults.drillSuccessCriteria);
+    persistAdminSetting('supported_languages', defaults.supportedLanguages);
+    persistAdminSetting('default_language', defaults.defaultLanguage);
+    persistAdminSetting('branding', defaults.branding);
+    persistAdminSetting('compliance_checks', defaults.complianceChecks);
+    persistAdminSetting('safety_check_items', defaults.safetyCheckItems);
+    persistAdminSetting('custom_incident_fields', defaults.customIncidentFields);
+    persistAdminSetting('check_type_fields', defaults.checkTypeFields);
 
     logSettingsAction({
       action: 'reset_admin_settings',
       description: 'Reset all admin settings to defaults',
     });
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting, persistUserPermissions]);
 
   return {
     settings,

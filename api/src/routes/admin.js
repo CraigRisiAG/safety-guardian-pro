@@ -7,6 +7,20 @@ import { requireRoles } from "../middleware/authorize.js";
 
 export const adminRouter = Router();
 
+const ALLOWED_SETTING_KEYS = new Set([
+  "branding",
+  "compliance_scoring",
+  "default_language",
+  "drill_operation_types",
+  "drill_success_criteria",
+  "health_officials_required_days",
+  "supported_languages",
+  "compliance_checks",
+  "safety_check_items",
+  "custom_incident_fields",
+  "check_type_fields"
+]);
+
 const updateSettingSchema = z.object({
   value: z.unknown()
 });
@@ -60,6 +74,14 @@ adminRouter.put(
       const actorUserId = Number(req.auth.sub);
       const settingKey = req.params.settingKey;
       const settingValue = parsed.data.value;
+
+      if (!ALLOWED_SETTING_KEYS.has(settingKey)) {
+        return res.status(400).json({
+          error: "Validation Error",
+          message: "Unsupported setting key.",
+          requestId: req.requestId
+        });
+      }
 
       const result = await query(
         `
