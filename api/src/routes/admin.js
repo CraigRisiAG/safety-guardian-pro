@@ -165,8 +165,28 @@ const updateSettingSchema = z.object({
   value: z.unknown()
 });
 
+const userPermissionSchema = z.object({
+  id: z.string().min(1),
+  userId: z.string().min(1),
+  staffCode: z.string().max(8).optional(),
+  userName: z.string().min(1),
+  email: z.string().email(),
+  requiresAdditionalAssistance: z.boolean().optional(),
+  role: z.enum(["viewer", "reporter", "responder", "admin", "super_admin"]),
+  buildingAccess: z.array(z.string()),
+  primaryFloorId: z.string().optional(),
+  primaryAreaId: z.string().optional(),
+  workDays: z.array(workDaySchema),
+  safetyRoles: z.array(z.enum(["fire_marshall", "evacuation_warden", "first_aider", "health_safety_officer"])),
+  canStartDrills: z.boolean(),
+  canResolveIncidents: z.boolean(),
+  canManageUsers: z.boolean(),
+  createdAt: z.union([z.string(), z.date()]),
+  updatedAt: z.union([z.string(), z.date()])
+});
+
 const userPermissionsSchema = z.object({
-  permissions: z.array(z.record(z.unknown()))
+  permissions: z.array(userPermissionSchema)
 });
 
 adminRouter.get("/settings", async (req, res, next) => {

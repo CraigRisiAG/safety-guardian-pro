@@ -54,7 +54,7 @@ interface AuthSession {
   impersonatorUserId?: string;
 }
 
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
+export const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const ACCOUNTS_STORAGE_KEY = "auth_accounts";
 const SESSION_STORAGE_KEY = "auth_session";
@@ -931,4 +931,8 @@ export const useAuth = (): AuthContextType => {
     throw new Error("useAuth must be used within an AuthProvider");
   }
   return context;
+};
+
+export const useOptionalAuth = (): AuthContextType | undefined => {
+  return useContext(AuthContext);
 };

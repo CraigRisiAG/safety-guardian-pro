@@ -29,8 +29,8 @@ import { logAuditEvent } from '@/lib/auditLog';
 import { notifyComplianceChecksAssigned } from '@/lib/notifications';
 import { resolveCheckAssignedUsers } from '@/utils/complianceAssignments';
 import { refreshMissedComplianceAssignments } from '@/lib/complianceMonitoring';
-import { useAuth } from '@/contexts/AuthContext';
-import { useAuthFetch } from '@/hooks/useAuthFetch';
+import { useOptionalAuth } from '@/contexts/AuthContext';
+import { useAuthFetchOptional } from '@/hooks/useAuthFetch';
 import { isApiSafetyModeEnabled } from '@/services/safetyApi';
 
 const STORAGE_KEY = 'safeguard_admin_settings';
@@ -211,6 +211,15 @@ const parseStoredSettings = (stored: string | null): AdminSettings | null => {
         ...DEFAULT_DRILL_SUCCESS_CRITERIA,
         ...((parsed as { drillSuccessCriteria?: Partial<DrillSuccessCriteria> }).drillSuccessCriteria ?? {}),
       },
+      safetyCheckItems: Array.isArray((parsed as { safetyCheckItems?: unknown }).safetyCheckItems)
+        ? ((parsed as { safetyCheckItems?: SafetyCheckItem[] }).safetyCheckItems ?? [])
+        : DEFAULT_SAFETY_CHECK_ITEMS,
+      complianceCategories: Array.isArray((parsed as { complianceCategories?: unknown }).complianceCategories)
+        ? ((parsed as { complianceCategories?: ComplianceCategory[] }).complianceCategories ?? [])
+        : DEFAULT_COMPLIANCE_CATEGORIES,
+      customIncidentFields: Array.isArray((parsed as { customIncidentFields?: unknown }).customIncidentFields)
+        ? ((parsed as { customIncidentFields?: CustomIncidentField[] }).customIncidentFields ?? [])
+        : [],
       branding: normalizeBranding(parsed.branding),
       supportedLanguages: normalizeSupportedLanguages((parsed as { supportedLanguages?: unknown }).supportedLanguages),
       defaultLanguage: normalizeDefaultLanguage(
@@ -218,65 +227,76 @@ const parseStoredSettings = (stored: string | null): AdminSettings | null => {
         normalizeSupportedLanguages((parsed as { supportedLanguages?: unknown }).supportedLanguages),
       ),
       healthOfficialsRequiredDays: normalizeRequiredCoverageDays(parsed.healthOfficialsRequiredDays),
-      buildings: parsed.buildings.map((b) => ({
-        ...b,
-        createdAt: new Date(b.createdAt as string | number | Date),
-        updatedAt: new Date(b.updatedAt as string | number | Date),
-      })),
-      userPermissions: parsed.userPermissions.map((p) => ({
-        ...p,
-        workDays: normalizeWorkDays(p.workDays),
-        createdAt: new Date(p.createdAt as string | number | Date),
-        updatedAt: new Date(p.updatedAt as string | number | Date),
-      })),
-      complianceChecks: parsed.complianceChecks.map((c) => ({
-        ...c,
-        lastCompleted: c.lastCompleted ? new Date(c.lastCompleted as string | number | Date) : undefined,
-        nextDue: new Date(c.nextDue as string | number | Date),
-        startDate: c.startDate ? new Date(c.startDate as string | number | Date) : undefined,
-        endDate: c.endDate ? new Date(c.endDate as string | number | Date) : undefined,
-        lastMissedDueAt: c.lastMissedDueAt ? new Date(c.lastMissedDueAt as string | number | Date) : undefined,
-        lastMissedNotificationAt: c.lastMissedNotificationAt
-          ? new Date(c.lastMissedNotificationAt as string | number | Date)
-          : undefined,
-        floorIds: Array.isArray(c.floorIds) ? c.floorIds : [],
-        areaIds: Array.isArray(c.areaIds) ? c.areaIds : [],
-        assignedUsers: Array.isArray(c.assignedUsers) ? c.assignedUsers : [],
-        assignedSafetyRoles: Array.isArray(c.assignedSafetyRoles) ? c.assignedSafetyRoles : [],
-        recurrencePattern: c.recurrencePattern || (c.isRecurring ? 'monthly_same_date' : 'none'),
-        recurrenceWeekOfMonth:
-          c.recurrenceWeekOfMonth === 1 ||
-          c.recurrenceWeekOfMonth === 2 ||
-          c.recurrenceWeekOfMonth === 3 ||
-          c.recurrenceWeekOfMonth === 4 ||
-          c.recurrenceWeekOfMonth === 'last'
-            ? c.recurrenceWeekOfMonth
+      buildings: parsed.buildings.map((b) => {
+        const building = b as unknown as CustomBuilding;
+        return {
+          ...building,
+          createdAt: new Date(building.createdAt),
+          updatedAt: new Date(building.updatedAt),
+        };
+      }),
+      userPermissions: parsed.userPermissions.map((p) => {
+        const permission = p as unknown as UserPermission;
+        return {
+          ...permission,
+          workDays: normalizeWorkDays(permission.workDays),
+          createdAt: new Date(permission.createdAt),
+          updatedAt: new Date(permission.updatedAt),
+        };
+      }),
+      complianceChecks: parsed.complianceChecks.map((c) => {
+        const check = c as unknown as ComplianceCheck;
+        const trainingDetails = check.trainingDetails;
+
+        return {
+          ...check,
+          lastCompleted: check.lastCompleted ? new Date(check.lastCompleted) : undefined,
+          nextDue: new Date(check.nextDue),
+          startDate: check.startDate ? new Date(check.startDate) : undefined,
+          endDate: check.endDate ? new Date(check.endDate) : undefined,
+          lastMissedDueAt: check.lastMissedDueAt ? new Date(check.lastMissedDueAt) : undefined,
+          lastMissedNotificationAt: check.lastMissedNotificationAt
+            ? new Date(check.lastMissedNotificationAt)
             : undefined,
-        recurrenceWeekday:
-          c.recurrenceWeekday === 0 ||
-          c.recurrenceWeekday === 1 ||
-          c.recurrenceWeekday === 2 ||
-          c.recurrenceWeekday === 3 ||
-          c.recurrenceWeekday === 4 ||
-          c.recurrenceWeekday === 5 ||
-          c.recurrenceWeekday === 6
-            ? c.recurrenceWeekday
+          floorIds: Array.isArray(check.floorIds) ? check.floorIds : [],
+          areaIds: Array.isArray(check.areaIds) ? check.areaIds : [],
+          assignedUsers: Array.isArray(check.assignedUsers) ? check.assignedUsers : [],
+          assignedSafetyRoles: Array.isArray(check.assignedSafetyRoles) ? check.assignedSafetyRoles : [],
+          recurrencePattern: check.recurrencePattern || (check.isRecurring ? 'monthly_same_date' : 'none'),
+          recurrenceWeekOfMonth:
+            check.recurrenceWeekOfMonth === 1 ||
+            check.recurrenceWeekOfMonth === 2 ||
+            check.recurrenceWeekOfMonth === 3 ||
+            check.recurrenceWeekOfMonth === 4 ||
+            check.recurrenceWeekOfMonth === 'last'
+              ? check.recurrenceWeekOfMonth
+              : undefined,
+          recurrenceWeekday:
+            check.recurrenceWeekday === 0 ||
+            check.recurrenceWeekday === 1 ||
+            check.recurrenceWeekday === 2 ||
+            check.recurrenceWeekday === 3 ||
+            check.recurrenceWeekday === 4 ||
+            check.recurrenceWeekday === 5 ||
+            check.recurrenceWeekday === 6
+              ? check.recurrenceWeekday
+              : undefined,
+          trainingDetails: trainingDetails
+            ? {
+                ...trainingDetails,
+                assignedDate: trainingDetails.assignedDate
+                  ? new Date(trainingDetails.assignedDate)
+                  : undefined,
+                lastOutcomeAt: trainingDetails.lastOutcomeAt
+                  ? new Date(trainingDetails.lastOutcomeAt)
+                  : undefined,
+                followUpDate: trainingDetails.followUpDate
+                  ? new Date(trainingDetails.followUpDate)
+                  : undefined,
+              }
             : undefined,
-        trainingDetails: c.trainingDetails
-          ? {
-              ...c.trainingDetails,
-              assignedDate: c.trainingDetails.assignedDate
-                ? new Date(c.trainingDetails.assignedDate as string | number | Date)
-                : undefined,
-              lastOutcomeAt: c.trainingDetails.lastOutcomeAt
-                ? new Date(c.trainingDetails.lastOutcomeAt as string | number | Date)
-                : undefined,
-              followUpDate: c.trainingDetails.followUpDate
-                ? new Date(c.trainingDetails.followUpDate as string | number | Date)
-                : undefined,
-            }
-          : undefined,
-      })),
+        };
+      }),
     };
   } catch {
     return null;
@@ -345,8 +365,9 @@ const getDefaultSettings = (): AdminSettings => ({
 });
 
 export function useAdminSettings() {
-  const { user } = useAuth();
-  const authFetch = useAuthFetch();
+  const authContext = useOptionalAuth();
+  const user = authContext?.user ?? null;
+  const authFetch = useAuthFetchOptional();
   const apiModeEnabled = isApiSafetyModeEnabled();
   const [settings, setSettings] = useState<AdminSettings>(() => {
     const parsed = parseStoredSettings(localStorage.getItem(STORAGE_KEY));

@@ -317,8 +317,15 @@ export default function CheckIn() {
     setStorageSnapshot(getCheckInsStorageSnapshot());
   };
 
-  const persistEntriesWithApi = async (entries: SafetyCheckIn[]) => {
-    if (apiSafetyModeEnabled) {
+  const persistEntriesWithApi = (entries: SafetyCheckIn[]) => {
+    // Optimistic local write keeps UI and audit behavior immediate in both local and API modes.
+    persistEntries(entries);
+
+    if (!apiSafetyModeEnabled) {
+      return;
+    }
+
+    void (async () => {
       try {
         await Promise.all(
           entries.map((entry) =>
@@ -336,13 +343,10 @@ export default function CheckIn() {
           const apiCheckIns = await fetchCheckInsForDrillFromApi(authFetch, activeDrill.id, settings.buildings);
           setCheckIns(apiCheckIns);
         }
-        return;
       } catch {
-        // Fallback to local persistence.
+        // Keep optimistic local state when API sync fails.
       }
-    }
-
-    persistEntries(entries);
+    })();
   };
 
   const handleCheckIn = async (data: {
@@ -393,7 +397,7 @@ export default function CheckIn() {
       checkedInAt: new Date(),
     }));
 
-    await persistEntriesWithApi([primaryCheckIn, ...colleagueEntries]);
+    persistEntriesWithApi([primaryCheckIn, ...colleagueEntries]);
 
     logAuditEvent({
       module: 'checkin',
@@ -461,7 +465,7 @@ export default function CheckIn() {
       notes: colleagueNotes || undefined,
     };
 
-    await persistEntriesWithApi([entry]);
+    persistEntriesWithApi([entry]);
 
     logAuditEvent({
       module: 'checkin',
