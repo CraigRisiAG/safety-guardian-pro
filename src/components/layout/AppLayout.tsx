@@ -150,7 +150,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const [seenSignature, setSeenSignature] = useState('');
   const { user, isImpersonating } = useAuth();
   const apiModeEnabled = isApiSafetyModeEnabled();
-  const { settings } = useAdminSettings();
+  const { settings, lastSuccessfulSyncAt } = useAdminSettings();
   const { activeDrill, endDrill } = useDrillStatus();
 
   const currentPermission = useMemo(
@@ -472,6 +472,11 @@ export function AppLayout({ children }: AppLayoutProps) {
                       ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700'
                       : 'border-amber-500/30 bg-amber-500/10 text-amber-700',
                   )}
+                  title={
+                    apiModeEnabled
+                      ? `Last synced: ${lastSuccessfulSyncAt ? new Date(lastSuccessfulSyncAt).toLocaleString() : 'Not synced yet'}`
+                      : 'Using local fallback mode'
+                  }
                 >
                   {apiModeEnabled ? 'API Sync' : 'Local Fallback'}
                 </span>

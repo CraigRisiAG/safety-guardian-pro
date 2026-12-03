@@ -355,6 +355,7 @@ export function useAdminSettings() {
   const settingsRef = useRef(settings);
 
   const [isLoading, setIsLoading] = useState(false);
+  const [lastSuccessfulSyncAt, setLastSuccessfulSyncAt] = useState<string | null>(null);
 
   const persistAdminSetting = useCallback(
     (settingKey: string, value: unknown) => {
@@ -365,6 +366,8 @@ export function useAdminSettings() {
       void authFetch(`/api/v1/admin/settings/${encodeURIComponent(settingKey)}`, {
         method: 'PUT',
         body: JSON.stringify({ value }),
+      }).then(() => {
+        setLastSuccessfulSyncAt(new Date().toISOString());
       }).catch(() => {
         // Keep local state as fallback when persistence fails.
       });
@@ -381,6 +384,8 @@ export function useAdminSettings() {
       void authFetch('/api/v1/admin/user-permissions', {
         method: 'PUT',
         body: JSON.stringify({ permissions }),
+      }).then(() => {
+        setLastSuccessfulSyncAt(new Date().toISOString());
       }).catch(() => {
         // Keep local state as fallback when persistence fails.
       });
@@ -403,14 +408,18 @@ export function useAdminSettings() {
       setIsLoading(true);
 
       try {
-        const [settingsResponse, permissionsResponse] = await Promise.all([
+        const [settingsResponse, permissionsResponse, syncStatusResponse] = await Promise.all([
           authFetch('/api/v1/admin/settings'),
           authFetch('/api/v1/admin/user-permissions'),
+          authFetch('/api/v1/admin/settings-sync-status'),
         ]);
 
         if (!active) {
           return;
         }
+
+        const remoteSyncAt = (syncStatusResponse as { data?: { lastSyncAt?: string | null } }).data?.lastSyncAt ?? null;
+        setLastSuccessfulSyncAt(remoteSyncAt);
 
         const settingsRows = Array.isArray((settingsResponse as { data?: unknown[] }).data)
           ? ((settingsResponse as { data?: Array<{ setting_key?: string; setting_value_json?: unknown }> }).data ?? [])
@@ -433,6 +442,20 @@ export function useAdminSettings() {
           : [];
 
         setSettings((prev) => {
+          const buildings = Array.isArray(byKey.get('buildings'))
+            ? (byKey.get('buildings') as CustomBuilding[]).map((building) => ({
+                ...building,
+                floors: Array.isArray(building.floors)
+                  ? building.floors.map((floor) => ({
+                      ...floor,
+                      areas: Array.isArray(floor.areas) ? floor.areas : [],
+                    }))
+                  : [],
+                createdAt: new Date(building.createdAt),
+                updatedAt: new Date(building.updatedAt),
+              }))
+            : prev.buildings;
+
           const supportedLanguages = normalizeSupportedLanguages(byKey.get('supported_languages') ?? prev.supportedLanguages);
           const defaultLanguage = normalizeDefaultLanguage(byKey.get('default_language') ?? prev.defaultLanguage, supportedLanguages);
           const branding = normalizeBranding(byKey.get('branding') ?? prev.branding);
@@ -526,6 +549,10 @@ export function useAdminSettings() {
             ? (byKey.get('check_type_fields') as CheckTypeField[])
             : prev.checkTypeFields;
 
+          const complianceCategories = Array.isArray(byKey.get('compliance_categories'))
+            ? (byKey.get('compliance_categories') as ComplianceCategory[])
+            : prev.complianceCategories;
+
           const drillSuccessCriteriaValue = byKey.get('drill_success_criteria');
           const drillSuccessCriteriaPatch =
             drillSuccessCriteriaValue && typeof drillSuccessCriteriaValue === 'object'
@@ -534,6 +561,7 @@ export function useAdminSettings() {
 
           return {
             ...prev,
+            buildings,
             supportedLanguages,
             defaultLanguage,
             branding,
@@ -544,6 +572,7 @@ export function useAdminSettings() {
             safetyCheckItems,
             customIncidentFields,
             checkTypeFields,
+            complianceCategories,
             drillSuccessCriteria: {
               ...DEFAULT_DRILL_SUCCESS_CRITERIA,
               ...(prev.drillSuccessCriteria ?? {}),
@@ -693,10 +722,15 @@ export function useAdminSettings() {
       createdAt: new Date(),
       updatedAt: new Date(),
     };
-    setSettings((prev) => ({
-      ...prev,
-      buildings: [...prev.buildings, newBuilding],
-    }));
+    setSettings((prev) => {
+      const nextBuildings = [...prev.buildings, newBuilding];
+      persistAdminSetting('buildings', nextBuildings);
+
+      return {
+        ...prev,
+        buildings: nextBuildings,
+      };
+    });
 
     logSettingsAction({
       action: 'add_building',
@@ -705,17 +739,23 @@ export function useAdminSettings() {
     });
 
     return newBuilding;
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const updateBuilding = useCallback((id: string, updates: Partial<CustomBuilding>) => {
     const existing = settingsRef.current.buildings.find((entry) => entry.id === id);
 
-    setSettings((prev) => ({
-      ...prev,
-      buildings: prev.buildings.map((b) =>
+    setSettings((prev) => {
+      const nextBuildings = prev.buildings.map((b) =>
         b.id === id ? { ...b, ...updates, updatedAt: new Date() } : b
-      ),
-    }));
+      );
+
+      persistAdminSetting('buildings', nextBuildings);
+
+      return {
+        ...prev,
+        buildings: nextBuildings,
+      };
+    });
 
     if (existing) {
       logSettingsAction({
@@ -724,15 +764,20 @@ export function useAdminSettings() {
         location: { buildingId: existing.id },
       });
     }
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
 
   const deleteBuilding = useCallback((id: string) => {
     const existing = settingsRef.current.buildings.find((entry) => entry.id === id);
 
-    setSettings((prev) => ({
-      ...prev,
-      buildings: prev.buildings.filter((b) => b.id !== id),
-    }));
+    setSettings((prev) => {
+      const nextBuildings = prev.buildings.filter((b) => b.id !== id);
+      persistAdminSetting('buildings', nextBuildings);
+
+      return {
+        ...prev,
+        buildings: nextBuildings,
+      };
+    });
 
     if (existing) {
       logSettingsAction({
@@ -741,7 +786,22 @@ export function useAdminSettings() {
         location: { buildingId: existing.id },
       });
     }
-  }, [logSettingsAction]);
+  }, [logSettingsAction, persistAdminSetting]);
+
+  const updateComplianceCategories = useCallback((categories: ComplianceCategory[]) => {
+    setSettings((prev) => ({
+      ...prev,
+      complianceCategories: categories,
+    }));
+
+    persistAdminSetting('compliance_categories', categories);
+
+    logSettingsAction({
+      action: 'update_compliance_categories',
+      description: 'Updated compliance categories',
+      metadata: { count: categories.length },
+    });
+  }, [logSettingsAction, persistAdminSetting]);
 
   // User permission operations
   const addUserPermission = useCallback((permission: Omit<UserPermission, 'id' | 'createdAt' | 'updatedAt'>) => {
@@ -1365,6 +1425,8 @@ export function useAdminSettings() {
     persistAdminSetting('supported_languages', defaults.supportedLanguages);
     persistAdminSetting('default_language', defaults.defaultLanguage);
     persistAdminSetting('branding', defaults.branding);
+    persistAdminSetting('buildings', defaults.buildings);
+    persistAdminSetting('compliance_categories', defaults.complianceCategories);
     persistAdminSetting('compliance_checks', defaults.complianceChecks);
     persistAdminSetting('safety_check_items', defaults.safetyCheckItems);
     persistAdminSetting('custom_incident_fields', defaults.customIncidentFields);
@@ -1379,6 +1441,7 @@ export function useAdminSettings() {
   return {
     settings,
     isLoading,
+    lastSuccessfulSyncAt,
     // Buildings
     addBuilding,
     updateBuilding,
@@ -1396,6 +1459,7 @@ export function useAdminSettings() {
     updateSupportedLanguages,
     updateDefaultLanguage,
     updateBranding,
+    updateComplianceCategories,
     // Compliance checks
     addComplianceCheck,
     updateComplianceCheck,

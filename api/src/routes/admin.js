@@ -9,7 +9,9 @@ export const adminRouter = Router();
 
 const ALLOWED_SETTING_KEYS = new Set([
   "branding",
+  "buildings",
   "compliance_scoring",
+  "compliance_categories",
   "default_language",
   "drill_operation_types",
   "drill_success_criteria",
@@ -20,6 +22,144 @@ const ALLOWED_SETTING_KEYS = new Set([
   "custom_incident_fields",
   "check_type_fields"
 ]);
+
+const workDaySchema = z.enum([
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday"
+]);
+
+const settingValueSchemas = {
+  branding: z.object({
+    appName: z.string().min(1),
+    appShortName: z.string().min(1),
+    appDescription: z.string().min(1),
+    themeColor: z.string().min(1),
+    backgroundColor: z.string().min(1),
+    faviconUrl: z.string().min(1),
+    appleTouchIconUrl: z.string().min(1),
+    socialImageUrl: z.string().min(1)
+  }),
+  buildings: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      address: z.string().optional(),
+      floors: z.array(
+        z.object({
+          id: z.string().min(1),
+          buildingId: z.string().min(1),
+          name: z.string().min(1),
+          level: z.number(),
+          areas: z.array(
+            z.object({
+              id: z.string().min(1),
+              floorId: z.string().min(1),
+              name: z.string().min(1),
+              capacity: z.number().optional(),
+              expectedHeadcount: z.number().optional(),
+              hasEmergencyEquipment: z.boolean().optional()
+            })
+          )
+        })
+      ),
+      createdAt: z.union([z.string(), z.date()]),
+      updatedAt: z.union([z.string(), z.date()])
+    })
+  ),
+  compliance_scoring: z.object({
+    weights: z.object({
+      checksQuality: z.number(),
+      officialCoverage: z.number(),
+      drillSuccess: z.number(),
+      areaReportCoverage: z.number()
+    }),
+    checksPartialCredit: z.number(),
+    overduePenaltyPerCheck: z.number(),
+    drillFailureThresholdPercent: z.number(),
+    areaReportPeriod: z.enum(["monthly", "quarterly"])
+  }),
+  compliance_categories: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      color: z.string().min(1),
+      icon: z.string().optional()
+    })
+  ),
+  default_language: z.string().min(1),
+  drill_operation_types: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      category: z.enum(["drill", "emergency"]),
+      enabled: z.boolean()
+    })
+  ),
+  drill_success_criteria: z.object({
+    drillPassThresholdPercent: z.number(),
+    drillPassThresholdMinutes: z.number()
+  }),
+  health_officials_required_days: z.array(workDaySchema),
+  supported_languages: z.array(z.string().min(1)),
+  compliance_checks: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      description: z.string(),
+      frequency: z.enum(["daily", "weekly", "monthly", "quarterly", "annually"]),
+      buildingIds: z.array(z.string()),
+      floorIds: z.array(z.string()).optional(),
+      areaIds: z.array(z.string()).optional(),
+      lastCompleted: z.union([z.string(), z.date()]).optional(),
+      nextDue: z.union([z.string(), z.date()]),
+      assignedTo: z.string().optional(),
+      assignedUsers: z.array(z.string()),
+      assignedSafetyRoles: z.array(z.string()).optional(),
+      status: z.enum(["pending", "completed", "overdue", "not_applicable"]),
+      category: z.string().min(1),
+      isRecurring: z.boolean(),
+      recurrencePattern: z.enum(["none", "monthly_same_date", "monthly_last_day", "monthly_last_working_day", "monthly_week_of_month"]).optional(),
+      recurrenceWeekOfMonth: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal("last")]).optional(),
+      recurrenceWeekday: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]).optional(),
+      customFrequencyDays: z.number().optional(),
+      startDate: z.union([z.string(), z.date()]).optional(),
+      endDate: z.union([z.string(), z.date()]).optional(),
+      reminderDaysBefore: z.number().optional(),
+      lastMissedDueAt: z.union([z.string(), z.date()]).optional(),
+      lastMissedNotificationAt: z.union([z.string(), z.date()]).optional(),
+      trainingDetails: z.record(z.unknown()).optional()
+    })
+  ),
+  safety_check_items: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      description: z.string(),
+      category: z.string().min(1),
+      required: z.boolean(),
+      order: z.number()
+    })
+  ),
+  custom_incident_fields: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      label: z.string().min(1),
+      type: z.enum(["text", "textarea", "select", "checkbox", "date", "number"]),
+      required: z.boolean(),
+      options: z.array(z.string()).optional(),
+      placeholder: z.string().optional(),
+      order: z.number(),
+      enabled: z.boolean()
+    })
+  ),
+  check_type_fields: z.array(z.record(z.unknown()))
+};
 
 const updateSettingSchema = z.object({
   value: z.unknown()
@@ -56,6 +196,32 @@ adminRouter.get("/settings", async (req, res, next) => {
   }
 });
 
+adminRouter.get("/settings-sync-status", async (req, res, next) => {
+  try {
+    const orgId = req.auth.orgId;
+
+    const result = await query(
+      `
+        SELECT MAX(updated_at) AS last_sync_at
+        FROM admin_settings
+        WHERE organization_id = $1
+      `,
+      [orgId]
+    );
+
+    const lastSyncAt = result.rows[0]?.last_sync_at ?? null;
+
+    return res.json({
+      data: {
+        lastSyncAt
+      },
+      requestId: req.requestId
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 adminRouter.put(
   "/settings/:settingKey",
   requireRoles(["site-admin", "org-admin", "super-admin"]),
@@ -79,6 +245,16 @@ adminRouter.put(
         return res.status(400).json({
           error: "Validation Error",
           message: "Unsupported setting key.",
+          requestId: req.requestId
+        });
+      }
+
+      const schema = settingValueSchemas[settingKey];
+      const valueParsed = schema?.safeParse(settingValue);
+      if (!valueParsed?.success) {
+        return res.status(400).json({
+          error: "Validation Error",
+          message: "Invalid setting value payload.",
           requestId: req.requestId
         });
       }
